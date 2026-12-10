@@ -1,0 +1,1486 @@
+import "dotenv/config";
+import express, { type Request, type Response } from "express";
+import path from "path";
+import { fileURLToPath } from "url";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const PORT = Number(process.env.PORT) || 3000;
+const DISCOGS_USER_AGENT = "SleeveNoteArchiveStudio/1.0 +https://sleevenote.app";
+const MUSICBRAINZ_USER_AGENT = "SleeveNoteArchiveStudio/1.0 (contact@sleevenote.app)";
+const BROWSER_UA =
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+
+interface ResolvedAlbumPayload {
+  source: string;
+  title: string;
+  artist: string;
+  genre: string;
+  personnel: string;
+  originalLabel: string;
+  originalYear: string;
+  originalRegion: string;
+  reissueLabel: string;
+  reissueYear: string;
+  reissueRegion: string;
+  catalogNumber: string;
+  format: string;
+  notes: string;
+  coverArtCredit: string;
+  coverUrl: string;
+  allImages: string[];
+  tracklist: string[];
+}
+
+function isPrivateOrDisallowedHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  if (
+    lower === "localhost" ||
+    lower === "127.0.0.1" ||
+    lower === "0.0.0.0" ||
+    lower === "::1" ||
+    lower.endsWith(".local") ||
+    lower.endsWith(".internal")
+  ) {
+    return true;
+  }
+  const ipv4Match = lower.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4Match) {
+    const [, aStr, bStr] = ipv4Match;
+    const a = Number(aStr);
+    const b = Number(bStr);
+    if (
+      a === 10 ||
+      a === 127 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      a === 0
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs = 12000
+): Promise<globalThis.Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function decodeHtmlEntities(str: string): string {
+  return str
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) =>
+      String.fromCodePoint(parseInt(hex, 16))
+    )
+    .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(Number(dec)));
+}
+
+function extractMetaTag(html: string, nameOrProp: string): string {
+  const escaped = nameOrProp.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const patterns = [
+    new RegExp(
+      `<meta[^>]+(?:property|name)=["']${escaped}["'][^>]+content=["']([^"']*)["']`,
+      "i"
+    ),
+    new RegExp(
+      `<meta[^>]+content=["']([^"']*)["'][^>]+(?:property|name)=["']${escaped}["']`,
+      "i"
+    ),
+  ];
+  for (const re of patterns) {
+    const m = html.match(re);
+    if (m?.[1]) return decodeHtmlEntities(m[1]).trim();
+  }
+  return "";
+}
+
+async function lookupItunesAlbum(
+  id: string,
+  country?: string
+): Promise<ResolvedAlbumPayload | null> {
+  const tryLookup = async (cc?: string) => {
+    const qs = new URLSearchParams({ id, entity: "song" });
+    if (cc) qs.set("country", cc);
+    const resp = await fetchWithTimeout(`https://itunes.apple.com/lookup?${qs.toString()}`);
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as {
+      resultCount?: number;
+      results?: Array<{
+        wrapperType?: string;
+        collectionName?: string;
+        artistName?: string;
+        releaseDate?: string;
+        primaryGenreName?: string;
+        artworkUrl100?: string;
+        copyright?: string;
+        trackName?: string;
+        trackNumber?: number;
+      }>;
+    };
+    if (!data.results || data.results.length === 0) return null;
+    return data.results;
+  };
+
+  let results = await tryLookup(country);
+  if (!results && country) {
+    results = await tryLookup(undefined);
+  }
+  if (!results) return null;
+
+  const album = results.find((r) => r.wrapperType === "collection") ?? results[0];
+  if (!album) return null;
+
+  let trackRows = results.filter((r) => r.wrapperType === "track" && r.trackName);
+  if (trackRows.length === 0 && country) {
+    const usResults = await tryLookup(undefined);
+    if (usResults) {
+      const usTracks = usResults.filter((r) => r.wrapperType === "track" && r.trackName);
+      if (usTracks.length > 0) {
+        trackRows = usTracks;
+      }
+    }
+  }
+
+  const tracks = trackRows.map((t) => `${t.trackNumber ? `${t.trackNumber}. ` : ""}${t.trackName}`);
+
+  const label = (album.copyright ?? "")
+    .replace(/^℗\s*\d{4}\s*/i, "")
+    .replace(/^©\s*\d{4}\s*/i, "")
+    .split(",")[0]
+    .trim();
+
+  const cover = (album.artworkUrl100 ?? "").replace(/\/\d+x\d+bb\./, "/1200x1200bb.");
+  const year = album.releaseDate ? album.releaseDate.slice(0, 4) : "";
+
+  return {
+    source: "apple_music",
+    title: album.collectionName ?? "",
+    artist: album.artistName ?? "",
+    genre: album.primaryGenreName ?? "",
+    personnel: album.artistName ?? "",
+    originalLabel: label,
+    originalYear: year,
+    originalRegion: country ? country.toUpperCase() : "JP",
+    reissueLabel: "",
+    reissueYear: "",
+    reissueRegion: "",
+    catalogNumber: "",
+    format: "Apple Music",
+    notes: [
+      year ? `${year}年发行` : "",
+      tracks.length > 0 ? `共 ${tracks.length} 首曲目` : "",
+      album.copyright || "",
+    ]
+      .filter(Boolean)
+      .join(" · "),
+    coverArtCredit: "",
+    coverUrl: cover,
+    allImages: cover ? [cover] : [],
+    tracklist: tracks,
+  };
+}
+
+async function enrichFromItunesByTerm(
+  artist: string,
+  title: string
+): Promise<{
+  title?: string;
+  artist?: string;
+  coverUrl?: string;
+  label?: string;
+  genre?: string;
+  year?: string;
+  tracklist?: string[];
+} | null> {
+  const term = `${artist} ${title}`.trim();
+  if (!term) return null;
+  try {
+    const resp = await fetchWithTimeout(
+      `https://itunes.apple.com/search?term=${encodeURIComponent(term)}&entity=album&limit=5`
+    );
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as {
+      results?: Array<{
+        collectionId?: number;
+        collectionName?: string;
+        artistName?: string;
+        releaseDate?: string;
+        primaryGenreName?: string;
+        artworkUrl100?: string;
+        copyright?: string;
+      }>;
+    };
+    const items = data.results ?? [];
+    const lowerTitle = title.toLowerCase();
+    const match =
+      (lowerTitle
+        ? items.find((i) => (i.collectionName ?? "").toLowerCase().includes(lowerTitle))
+        : undefined) ?? items[0];
+    if (!match) return null;
+    const label = (match.copyright ?? "")
+      .replace(/^℗\s*\d{4}\s*/i, "")
+      .replace(/^©\s*\d{4}\s*/i, "")
+      .split(",")[0]
+      .trim();
+
+    let tracklist: string[] = [];
+    if (match.collectionId) {
+      const full = await lookupItunesAlbum(String(match.collectionId));
+      if (full?.tracklist?.length) {
+        tracklist = full.tracklist;
+      }
+    }
+
+    return {
+      title: match.collectionName,
+      artist: match.artistName,
+      coverUrl: (match.artworkUrl100 ?? "").replace(/\/\d+x\d+bb\./, "/1200x1200bb."),
+      label,
+      genre: match.primaryGenreName,
+      year: match.releaseDate ? match.releaseDate.slice(0, 4) : undefined,
+      tracklist,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function lookupDeezerAlbum(id: string): Promise<ResolvedAlbumPayload | null> {
+  const resp = await fetchWithTimeout(`https://api.deezer.com/album/${encodeURIComponent(id)}`);
+  if (!resp.ok) return null;
+  const album = (await resp.json()) as {
+    error?: unknown;
+    title?: string;
+    label?: string;
+    release_date?: string;
+    cover_xl?: string;
+    cover_big?: string;
+    artist?: { name?: string };
+    contributors?: Array<{ name?: string }>;
+    genres?: { data?: Array<{ name?: string }> };
+    tracks?: { data?: Array<{ title?: string }> };
+  };
+  if (album.error || !album.title) return null;
+
+  const personnel = Array.from(
+    new Set(
+      [album.artist?.name ?? "", ...(album.contributors ?? []).map((c) => c.name ?? "")].filter(
+        Boolean
+      )
+    )
+  );
+  const cover = album.cover_xl ?? album.cover_big ?? "";
+  const tracks = (album.tracks?.data ?? []).map((t, i) => `${i + 1}. ${t.title ?? ""}`);
+  const year = album.release_date ? album.release_date.slice(0, 4) : "";
+
+  return {
+    source: "deezer",
+    title: album.title ?? "",
+    artist: album.artist?.name ?? "",
+    genre: (album.genres?.data ?? [])
+      .map((g) => g.name)
+      .filter(Boolean)
+      .slice(0, 2)
+      .join(" / "),
+    personnel: personnel.join(" / "),
+    originalLabel: album.label ?? "",
+    originalYear: year,
+    originalRegion: "JP",
+    reissueLabel: "",
+    reissueYear: "",
+    reissueRegion: "",
+    catalogNumber: "",
+    format: "Deezer",
+    notes: [
+      year ? `${year}年发行` : "",
+      album.label ? `厂牌：${album.label}` : "",
+      tracks.length > 0 ? `共 ${tracks.length} 首曲目` : "",
+    ]
+      .filter(Boolean)
+      .join(" · "),
+    coverArtCredit: "",
+    coverUrl: cover,
+    allImages: cover ? [cover] : [],
+    tracklist: tracks,
+  };
+}
+
+async function lookupDeezerPlaylist(id: string): Promise<ResolvedAlbumPayload | null> {
+  const resp = await fetchWithTimeout(`https://api.deezer.com/playlist/${encodeURIComponent(id)}`);
+  if (!resp.ok) return null;
+  const playlist = (await resp.json()) as {
+    error?: unknown;
+    title?: string;
+    description?: string;
+    creation_date?: string;
+    picture_xl?: string;
+    picture_big?: string;
+    creator?: { name?: string };
+    tracks?: { data?: Array<{ title?: string; artist?: { name?: string } }> };
+  };
+  if (playlist.error || !playlist.title) return null;
+
+  const cover = playlist.picture_xl ?? playlist.picture_big ?? "";
+  const tracks = (playlist.tracks?.data ?? []).map((t, i) => {
+    const artistPart = t.artist?.name ? ` — ${t.artist.name}` : "";
+    return `${i + 1}. ${t.title ?? ""}${artistPart}`;
+  });
+  const year = playlist.creation_date ? playlist.creation_date.slice(0, 4) : "";
+
+  return {
+    source: "deezer",
+    title: playlist.title ?? "",
+    artist: playlist.creator?.name ?? "",
+    genre: "Playlist",
+    personnel: playlist.creator?.name ?? "",
+    originalLabel: "Deezer Playlist",
+    originalYear: year,
+    originalRegion: "JP",
+    reissueLabel: "",
+    reissueYear: "",
+    reissueRegion: "",
+    catalogNumber: "",
+    format: "Deezer 播放列表",
+    notes:
+      playlist.description?.trim() ||
+      (tracks.length > 0 ? `播放列表 · 共 ${tracks.length} 首曲目` : "Deezer 播放列表"),
+    coverArtCredit: "",
+    coverUrl: cover,
+    allImages: cover ? [cover] : [],
+    tracklist: tracks,
+  };
+}
+
+async function lookupMusicBrainzRelease(mbid: string): Promise<ResolvedAlbumPayload | null> {
+  const resp = await fetchWithTimeout(
+    `https://musicbrainz.org/ws/2/release/${encodeURIComponent(
+      mbid
+    )}?inc=artists+labels+recordings+artist-credits+release-groups&fmt=json`,
+    {
+      headers: {
+        "User-Agent": MUSICBRAINZ_USER_AGENT,
+        Accept: "application/json",
+      },
+    }
+  );
+  if (!resp.ok) return null;
+  const rel = (await resp.json()) as {
+    id: string;
+    title?: string;
+    date?: string;
+    country?: string;
+    "artist-credit"?: Array<{ name?: string; artist?: { name?: string } }>;
+    "label-info"?: Array<{ "catalog-number"?: string; label?: { name?: string } }>;
+    "release-group"?: { "first-release-date"?: string };
+    media?: Array<{ format?: string; tracks?: Array<{ title?: string; number?: string }> }>;
+  };
+
+  const artist = (rel["artist-credit"] ?? [])
+    .map((ac) => ac.name || ac.artist?.name || "")
+    .filter(Boolean)
+    .join(" / ");
+  const firstYear = rel["release-group"]?.["first-release-date"]?.slice(0, 4) ?? "";
+  const relYear = rel.date?.slice(0, 4) ?? "";
+  const labelName = rel["label-info"]?.[0]?.label?.name ?? "";
+  const catno = rel["label-info"]?.[0]?.["catalog-number"] ?? "";
+  const isReissue = Boolean(firstYear && relYear && firstYear !== relYear);
+  const cover = `https://coverartarchive.org/release/${rel.id}/front-500`;
+  const format = (rel.media ?? []).map((m) => m.format).filter(Boolean).join(", ");
+
+  return {
+    source: "musicbrainz",
+    title: rel.title ?? "",
+    artist,
+    genre: "",
+    personnel: artist,
+    originalLabel: labelName,
+    originalYear: firstYear || relYear,
+    originalRegion: rel.country || "JP",
+    reissueLabel: isReissue ? labelName : "",
+    reissueYear: isReissue ? relYear : "",
+    reissueRegion: isReissue ? rel.country ?? "" : "",
+    catalogNumber: catno,
+    format: format || "MusicBrainz",
+    notes: format ? `发行媒介：${format}` : "",
+    coverArtCredit: "",
+    coverUrl: cover,
+    allImages: [cover],
+    tracklist: (rel.media ?? []).flatMap((m) =>
+      (m.tracks ?? []).map((t) => `${t.number ? `${t.number}. ` : ""}${t.title ?? ""}`)
+    ),
+  };
+}
+
+async function lookupDiscogsRelease(id: string): Promise<ResolvedAlbumPayload | null> {
+  if (!process.env.DISCOGS_TOKEN) return null;
+  const headers: Record<string, string> = {
+    "User-Agent": DISCOGS_USER_AGENT,
+    Accept: "application/json",
+    Authorization: `Discogs token=${process.env.DISCOGS_TOKEN}`,
+  };
+  const relResp = await fetchWithTimeout(
+    `https://api.discogs.com/releases/${encodeURIComponent(id)}`,
+    { headers }
+  );
+  if (!relResp.ok) return null;
+
+  const rel = (await relResp.json()) as {
+    master_id?: number;
+    title: string;
+    year?: number;
+    country?: string;
+    notes?: string;
+    genres?: string[];
+    styles?: string[];
+    artists?: Array<{ name: string }>;
+    extraartists?: Array<{ name: string; role?: string }>;
+    labels?: Array<{ name: string; catno?: string }>;
+    formats?: Array<{ name?: string; descriptions?: string[] }>;
+    images?: Array<{ uri: string; type?: string }>;
+    tracklist?: Array<{ position?: string; title: string }>;
+  };
+
+  let originalYear = rel.year ? String(rel.year) : "";
+  const originalLabel = rel.labels?.[0]?.name ?? "";
+  if (rel.master_id) {
+    try {
+      const mResp = await fetchWithTimeout(
+        `https://api.discogs.com/masters/${rel.master_id}`,
+        { headers }
+      );
+      if (mResp.ok) {
+        const master = (await mResp.json()) as { year?: number };
+        if (master.year) originalYear = String(master.year);
+      }
+    } catch {
+      // ignore master error
+    }
+  }
+
+  const mainArtists = (rel.artists ?? []).map((a) => a.name.replace(/\s*\(\d+\)$/, ""));
+  const musicians = (rel.extraartists ?? [])
+    .filter((ea) => {
+      const role = (ea.role ?? "").toLowerCase();
+      return (
+        !role.includes("mastered") &&
+        !role.includes("lacquer") &&
+        !role.includes("engineer") &&
+        !role.includes("design") &&
+        !role.includes("photography") &&
+        !role.includes("artwork") &&
+        !role.includes("producer")
+      );
+    })
+    .map((ea) => ea.name.replace(/\s*\(\d+\)$/, ""));
+
+  const coverDesigners = (rel.extraartists ?? [])
+    .filter((ea) => {
+      const role = (ea.role ?? "").toLowerCase();
+      return (
+        role.includes("design") ||
+        role.includes("cover") ||
+        role.includes("art") ||
+        role.includes("paint") ||
+        role.includes("photo")
+      );
+    })
+    .map((ea) => `${ea.role}: ${ea.name.replace(/\s*\(\d+\)$/, "")}`);
+
+  const uniquePersonnel = Array.from(new Set([...mainArtists, ...musicians])).slice(0, 8);
+  const primaryImage =
+    rel.images?.find((i) => i.type === "primary")?.uri || rel.images?.[0]?.uri || "";
+  const formatDesc = (rel.formats ?? [])
+    .flatMap((f) => [f.name, ...(f.descriptions ?? [])])
+    .filter(Boolean)
+    .join(", ");
+  const currentYear = rel.year ? String(rel.year) : "";
+  const isReissue =
+    Boolean(originalYear && currentYear && originalYear !== currentYear) ||
+    formatDesc.toLowerCase().includes("reissue");
+
+  return {
+    source: "discogs",
+    title: rel.title,
+    artist: mainArtists.join(" / "),
+    genre: [...(rel.genres ?? []), ...(rel.styles ?? [])].slice(0, 2).join(" / "),
+    personnel: uniquePersonnel.join(" / "),
+    originalLabel,
+    originalYear,
+    originalRegion: (!isReissue && rel.country) ? rel.country : "JP",
+    reissueLabel: isReissue ? rel.labels?.[0]?.name ?? "" : "",
+    reissueYear: isReissue ? currentYear : "",
+    reissueRegion: isReissue ? rel.country ?? "" : "",
+    catalogNumber: rel.labels?.[0]?.catno ?? "",
+    format: formatDesc,
+    notes: rel.notes ?? formatDesc,
+    coverArtCredit: coverDesigners.join("   "),
+    coverUrl: primaryImage,
+    allImages: (rel.images ?? []).map((i) => i.uri),
+    tracklist: (rel.tracklist ?? []).map((t) => `${t.position ? `${t.position} ` : ""}${t.title}`),
+  };
+}
+
+let cachedSpotifyToken: { token: string; expiresAt: number } | null = null;
+async function getSpotifyAccessToken(): Promise<string | null> {
+  const clientId = process.env.SPOTIFY_CLIENT_ID;
+  const clientSecret = process.env.SPOTIFY_CLIENT_SECRET;
+  if (!clientId || !clientSecret) return null;
+  if (cachedSpotifyToken && Date.now() < cachedSpotifyToken.expiresAt - 30000) {
+    return cachedSpotifyToken.token;
+  }
+  const creds = Buffer.from(`${clientId}:${clientSecret}`).toString("base64");
+  const resp = await fetchWithTimeout("https://accounts.spotify.com/api/token", {
+    method: "POST",
+    headers: {
+      Authorization: `Basic ${creds}`,
+      "Content-Type": "application/x-www-form-urlencoded",
+    },
+    body: "grant_type=client_credentials",
+  });
+  if (!resp.ok) return null;
+  const data = (await resp.json()) as { access_token?: string; expires_in?: number };
+  if (!data.access_token) return null;
+  cachedSpotifyToken = {
+    token: data.access_token,
+    expiresAt: Date.now() + (data.expires_in ?? 3600) * 1000,
+  };
+  return cachedSpotifyToken.token;
+}
+
+async function resolveSpotifyUrl(parsed: URL): Promise<ResolvedAlbumPayload | null> {
+  const albumMatch = parsed.pathname.match(/\/album\/([A-Za-z0-9]+)/);
+  const playlistMatch = parsed.pathname.match(/\/playlist\/([A-Za-z0-9]+)/);
+  const trackMatch = parsed.pathname.match(/\/track\/([A-Za-z0-9]+)/);
+  const entityType = albumMatch
+    ? "album"
+    : playlistMatch
+      ? "playlist"
+      : trackMatch
+        ? "track"
+        : null;
+  const entityId = albumMatch?.[1] || playlistMatch?.[1] || trackMatch?.[1] || "";
+
+  // 1. Official API if configured
+  if (entityType && entityId) {
+    const token = await getSpotifyAccessToken();
+    if (token && entityType === "album") {
+      const sResp = await fetchWithTimeout(`https://api.spotify.com/v1/albums/${entityId}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (sResp.ok) {
+        const album = (await sResp.json()) as {
+          name: string;
+          label?: string;
+          release_date?: string;
+          genres?: string[];
+          artists?: Array<{ name: string }>;
+          images?: Array<{ url: string; width: number }>;
+          tracks?: { items?: Array<{ name: string; track_number: number }> };
+        };
+        const sorted = [...(album.images ?? [])].sort((a, b) => (b.width ?? 0) - (a.width ?? 0));
+        return {
+          source: "spotify",
+          title: album.name,
+          artist: (album.artists ?? []).map((a) => a.name).join(" / "),
+          genre: (album.genres ?? []).slice(0, 2).join(" / "),
+          personnel: (album.artists ?? []).map((a) => a.name).join(" / "),
+          originalLabel: album.label ?? "",
+          originalYear: album.release_date ? album.release_date.slice(0, 4) : "",
+          originalRegion: "JP",
+          reissueLabel: "",
+          reissueYear: "",
+          reissueRegion: "",
+          catalogNumber: "",
+          format: "Spotify",
+          notes: album.release_date ? `${album.release_date} 发行` : "",
+          coverArtCredit: "",
+          coverUrl: sorted[0]?.url ?? "",
+          allImages: sorted.map((i) => i.url),
+          tracklist: (album.tracks?.items ?? []).map((t) => `${t.track_number}. ${t.name}`),
+        };
+      }
+    } else if (token && entityType === "playlist") {
+      const pResp = await fetchWithTimeout(`https://api.spotify.com/v1/playlists/${entityId}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (pResp.ok) {
+        const pl = (await pResp.json()) as {
+          name: string;
+          description?: string;
+          owner?: { display_name?: string };
+          images?: Array<{ url: string; width?: number }>;
+          tracks?: {
+            items?: Array<{
+              track?: { name?: string; artists?: Array<{ name?: string }> };
+            }>;
+          };
+        };
+        const tracks = (pl.tracks?.items ?? [])
+          .map((item, idx) => {
+            const name = item.track?.name?.trim();
+            if (!name) return "";
+            const artists = (item.track?.artists ?? [])
+              .map((a) => a.name)
+              .filter(Boolean)
+              .join(", ");
+            return artists ? `${idx + 1}. ${name} — ${artists}` : `${idx + 1}. ${name}`;
+          })
+          .filter(Boolean);
+        return {
+          source: "spotify",
+          title: pl.name,
+          artist: pl.owner?.display_name ?? "Spotify",
+          genre: "Playlist",
+          personnel: pl.owner?.display_name ?? "Spotify",
+          originalLabel: "Spotify Playlist",
+          originalYear: "",
+          originalRegion: "JP",
+          reissueLabel: "",
+          reissueYear: "",
+          reissueRegion: "",
+          catalogNumber: "",
+          format: "Spotify 播放列表",
+          notes: pl.description?.trim() || `播放列表 · 共 ${tracks.length} 首曲目`,
+          coverArtCredit: "",
+          coverUrl: pl.images?.[0]?.url ?? "",
+          allImages: (pl.images ?? []).map((i) => i.url),
+          tracklist: tracks,
+        };
+      }
+    }
+  }
+
+  // 2. Public Twitterbot OpenGraph + Spotify Embed JSON (zero API keys needed)
+  let title = "";
+  let artist = "";
+  let year = "";
+  let coverUrl = "";
+  let description = "";
+  let tracks: string[] = [];
+
+  if (entityType && entityId) {
+    try {
+      const embedResp = await fetchWithTimeout(
+        `https://open.spotify.com/embed/${entityType}/${entityId}`,
+        { headers: { "User-Agent": BROWSER_UA } }
+      );
+      if (embedResp.ok) {
+        const html = await embedResp.text();
+        const nextDataMatch = html.match(
+          /<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/i
+        );
+        if (nextDataMatch?.[1]) {
+          const json = JSON.parse(nextDataMatch[1]) as {
+            props?: {
+              pageProps?: {
+                state?: {
+                  data?: {
+                    entity?: {
+                      name?: string;
+                      title?: string;
+                      subtitle?: string;
+                      artists?: Array<{ name?: string }>;
+                      trackList?: Array<{ title?: string; subtitle?: string }>;
+                      visualIdentity?: { image?: Array<{ url?: string; maxWidth?: number }> };
+                    };
+                  };
+                };
+              };
+            };
+          };
+          const entity = json.props?.pageProps?.state?.data?.entity;
+          if (entity) {
+            title = entity.title || entity.name || "";
+            artist =
+              entity.subtitle ||
+              (entity.artists ?? []).map((a) => a.name).filter(Boolean).join(" / ");
+            tracks = (entity.trackList ?? [])
+              .map((t, i) => {
+                if (!t.title) return "";
+                const sub =
+                  entityType === "playlist" && t.subtitle ? ` — ${t.subtitle}` : "";
+                return `${i + 1}. ${t.title}${sub}`;
+              })
+              .filter(Boolean);
+            const imgs = [...(entity.visualIdentity?.image ?? [])].sort(
+              (a, b) => (b.maxWidth ?? 0) - (a.maxWidth ?? 0)
+            );
+            coverUrl = imgs[0]?.url ?? "";
+          }
+        }
+      }
+    } catch {
+      // continue to Twitterbot + oEmbed fallback
+    }
+  }
+
+  try {
+    const botResp = await fetchWithTimeout(parsed.toString(), {
+      headers: { "User-Agent": "Twitterbot/1.0" },
+    });
+    if (botResp.ok) {
+      const html = await botResp.text();
+      const ogTitle = extractMetaTag(html, "og:title");
+      const ogDesc = extractMetaTag(html, "og:description");
+      const ogImg = extractMetaTag(html, "og:image");
+      const relDate = extractMetaTag(html, "music:release_date");
+
+      if (!title && ogTitle && !ogTitle.startsWith("Spotify - Web Player")) {
+        const cleaned = ogTitle
+          .replace(/^Listen to\s+/i, "")
+          .replace(/\s*\|\s*Spotify$/i, "");
+        const bySplit = cleaned.split(/\s*-\s*Album by\s*/i);
+        title = bySplit[0]?.trim() || cleaned;
+        if (!artist && bySplit[1]) artist = bySplit[1].trim();
+      }
+      if (ogDesc) {
+        description = ogDesc;
+        if (!artist && entityType !== "playlist") artist = ogDesc.split("·")[0]?.trim() || "";
+        const ym = ogDesc.match(/\b(19\d{2}|20\d{2})\b/);
+        if (ym) year = ym[1];
+      }
+      if (!year && relDate) year = relDate.slice(0, 4);
+      if (ogImg && !ogImg.includes("download-page-image")) {
+        coverUrl = ogImg;
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  if (!title || !coverUrl) {
+    try {
+      const oeResp = await fetchWithTimeout(
+        `https://open.spotify.com/oembed?url=${encodeURIComponent(parsed.toString())}`
+      );
+      if (oeResp.ok) {
+        const oe = (await oeResp.json()) as { title?: string; thumbnail_url?: string };
+        if (!title && oe.title) title = oe.title;
+        if (!coverUrl && oe.thumbnail_url) coverUrl = oe.thumbnail_url;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  if (!title && !coverUrl) return null;
+
+  // Cross-enrich label/genre/1200px cover from iTunes if available (albums/tracks only)
+  let label = entityType === "playlist" ? "Spotify Playlist" : "";
+  let genre = entityType === "playlist" ? "Playlist" : "";
+  if (entityType !== "playlist") {
+    const itunesMatch = await enrichFromItunesByTerm(artist, title);
+    if (itunesMatch) {
+      label = itunesMatch.label || "";
+      genre = itunesMatch.genre || "";
+      if (!year && itunesMatch.year) year = itunesMatch.year;
+      if (itunesMatch.coverUrl) coverUrl = itunesMatch.coverUrl;
+      if (tracks.length === 0 && itunesMatch.tracklist?.length) {
+        tracks = itunesMatch.tracklist;
+      }
+    }
+  }
+
+  return {
+    source: "spotify",
+    title,
+    artist,
+    genre,
+    personnel: artist,
+    originalLabel: label,
+    originalYear: year,
+    originalRegion: "JP",
+    reissueLabel: "",
+    reissueYear: "",
+    reissueRegion: "",
+    catalogNumber: "",
+    format: entityType === "playlist" ? "Spotify 播放列表" : "Spotify",
+    notes: description,
+    coverArtCredit: "",
+    coverUrl,
+    allImages: coverUrl ? [coverUrl] : [],
+    tracklist: tracks,
+  };
+}
+
+async function startServer() {
+  const app = express();
+  app.use(express.json({ limit: "15mb" }));
+
+  app.get("/api/health", (_req: Request, res: Response) => {
+    res.json({
+      ok: true,
+      capabilities: {
+        discogsToken: Boolean(process.env.DISCOGS_TOKEN),
+        spotifyApi: Boolean(process.env.SPOTIFY_CLIENT_ID && process.env.SPOTIFY_CLIENT_SECRET),
+      },
+    });
+  });
+
+  // Cached CJK TrueType/OpenType font endpoint for editable PDF export
+  const cjkFontCache: Record<"400" | "700", Buffer | null> = {
+    "400": null,
+    "700": null,
+  };
+  let resolvedGoogleFontUrls: Record<"400" | "700", string> | null = null;
+
+  app.get("/api/cjk-font", async (req: Request, res: Response) => {
+    const weight: "400" | "700" = req.query.weight === "700" ? "700" : "400";
+    try {
+      const cached = cjkFontCache[weight];
+      if (cached) {
+        res.setHeader("Content-Type", "font/ttf");
+        res.setHeader("Cache-Control", "public, max-age=604800");
+        res.send(cached);
+        return;
+      }
+
+      if (!resolvedGoogleFontUrls) {
+        try {
+          const cssResp = await fetchWithTimeout(
+            "https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;700&display=swap",
+            {
+              headers: {
+                "User-Agent":
+                  "Mozilla/5.0 (Linux; U; Android 2.2; en-us; Nexus One Build/FRF91) AppleWebKit/533.1 (KHTML, like Gecko) Version/4.0 Mobile Safari/533.1",
+              },
+            },
+            10000
+          );
+          if (cssResp.ok) {
+            const css = await cssResp.text();
+            const w400 = css.match(
+              /font-weight:\s*400;[\s\S]*?url\((https:\/\/[^)]+\.(?:ttf|otf))\)/i
+            )?.[1];
+            const w700 = css.match(
+              /font-weight:\s*700;[\s\S]*?url\((https:\/\/[^)]+\.(?:ttf|otf))\)/i
+            )?.[1];
+            if (w400 || w700) {
+              resolvedGoogleFontUrls = {
+                "400": w400 || w700 || "",
+                "700": w700 || w400 || "",
+              };
+            }
+          }
+        } catch {
+          // fallback to jsDelivr below
+        }
+      }
+
+      const fallbackUrls: Record<"400" | "700", string> = {
+        "400":
+          "https://cdn.jsdelivr.net/gh/googlefonts/noto-cjk@main/Sans/SubsetOTF/SC/NotoSansSC-Regular.otf",
+        "700":
+          "https://cdn.jsdelivr.net/gh/googlefonts/noto-cjk@main/Sans/SubsetOTF/SC/NotoSansSC-Bold.otf",
+      };
+
+      const candidates = [
+        resolvedGoogleFontUrls?.[weight],
+        fallbackUrls[weight],
+      ].filter((u): u is string => Boolean(u));
+
+      for (const fontUrl of candidates) {
+        const fResp = await fetchWithTimeout(fontUrl, {}, 20000);
+        if (fResp.ok) {
+          const buf = Buffer.from(await fResp.arrayBuffer());
+          if (buf.length > 100000) {
+            cjkFontCache[weight] = buf;
+            res.setHeader(
+              "Content-Type",
+              fontUrl.endsWith(".otf") ? "font/otf" : "font/ttf"
+            );
+            res.setHeader("Cache-Control", "public, max-age=604800");
+            res.send(buf);
+            return;
+          }
+        }
+      }
+
+      res.status(502).json({ error: "无法加载中文字体文件以生成可编辑 PDF" });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Font load failed";
+      res.status(502).json({ error: `中文字体获取失败：${msg}` });
+    }
+  });
+
+  // Safe image proxy for CORS-free lossless canvas rendering
+  app.get("/api/image-proxy", async (req: Request, res: Response) => {
+    try {
+      const rawUrl = typeof req.query.url === "string" ? req.query.url : "";
+      if (!rawUrl) {
+        res.status(400).json({ error: "Missing url query parameter" });
+        return;
+      }
+      let parsed: URL;
+      try {
+        parsed = new URL(rawUrl);
+      } catch {
+        res.status(400).json({ error: "Invalid image URL" });
+        return;
+      }
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+        res.status(400).json({ error: "Unsupported protocol" });
+        return;
+      }
+      if (isPrivateOrDisallowedHost(parsed.hostname)) {
+        res.status(403).json({ error: "Disallowed host" });
+        return;
+      }
+
+      const upstream = await fetchWithTimeout(
+        parsed.toString(),
+        {
+          headers: {
+            "User-Agent": BROWSER_UA,
+            Accept: "image/avif,image/webp,image/png,image/jpeg,image/*,*/*;q=0.8",
+          },
+          redirect: "follow",
+        },
+        15000
+      );
+
+      if (!upstream.ok) {
+        res.status(upstream.status).json({ error: `图片加载失败 (${upstream.status})` });
+        return;
+      }
+
+      const contentType = upstream.headers.get("content-type") || "image/jpeg";
+      if (!contentType.startsWith("image/")) {
+        res.status(415).json({ error: "目标链接未返回图片文件" });
+        return;
+      }
+
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      res.setHeader("Content-Type", contentType);
+      res.setHeader("Access-Control-Allow-Origin", "*");
+      res.setHeader("Cache-Control", "public, max-age=86400");
+      res.send(buf);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Image proxy error";
+      res.status(502).json({ error: msg });
+    }
+  });
+
+  // Resolve streaming or vinyl database URLs (Spotify, Apple Music, Deezer, MusicBrainz, Discogs, Bandcamp, OpenGraph)
+  app.post("/api/resolve-url", async (req: Request, res: Response) => {
+    const rawInput = typeof req.body?.url === "string" ? req.body.url.trim() : "";
+    if (!rawInput) {
+      res.status(400).json({ error: "请粘贴流媒体或唱片数据库链接" });
+      return;
+    }
+
+    // Allow users to paste share text that contains a URL
+    const extracted = rawInput.match(/https?:\/\/[^\s"'<>]+/i)?.[0] ?? rawInput;
+
+    let parsed: URL;
+    try {
+      parsed = new URL(extracted);
+    } catch {
+      res.status(400).json({ error: "链接格式无效，请输入完整的 https:// 链接" });
+      return;
+    }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      res.status(400).json({ error: "仅支持 http / https 链接" });
+      return;
+    }
+    if (isPrivateOrDisallowedHost(parsed.hostname)) {
+      res.status(403).json({ error: "不支持内网或本地地址" });
+      return;
+    }
+
+    try {
+      // Resolve common short-link redirects first
+      const shortHosts = ["spotify.link", "spoti.fi", "deezer.page.link", "apple.co"];
+      if (shortHosts.some((h) => parsed.hostname.toLowerCase().includes(h))) {
+        const redir = await fetchWithTimeout(parsed.toString(), {
+          method: "GET",
+          redirect: "follow",
+          headers: { "User-Agent": BROWSER_UA },
+        });
+        if (redir.url) {
+          parsed = new URL(redir.url);
+          if (isPrivateOrDisallowedHost(parsed.hostname)) {
+            res.status(403).json({ error: "不支持的重定向目标" });
+            return;
+          }
+        }
+      }
+
+      const host = parsed.hostname.toLowerCase();
+
+      // 1. Apple Music / iTunes (albums & playlists)
+      if (host.includes("music.apple.com") || host.includes("itunes.apple.com")) {
+        const countryMatch = parsed.pathname.match(/^\/([a-z]{2})\//i);
+        const country = countryMatch ? countryMatch[1].toLowerCase() : undefined;
+        const isPlaylist = /\/playlist\//i.test(parsed.pathname);
+
+        if (!isPlaylist) {
+          // Prioritize album id in path over song ?i= parameter
+          const pathIdMatch = parsed.pathname.match(/\/(?:id)?(\d{6,})(?:\/|$)/);
+          const queryIdMatch = parsed.search.match(/[?&](?:i|id)=(\d{6,})/);
+          const albumId = pathIdMatch?.[1] || queryIdMatch?.[1];
+
+          if (albumId) {
+            const itunesData = await lookupItunesAlbum(albumId, country);
+            if (itunesData) {
+              res.json(itunesData);
+              return;
+            }
+          }
+        }
+
+        // Apple Music HTML JSON-LD (MusicPlaylist / MusicAlbum) + OpenGraph fallback
+        const amResp = await fetchWithTimeout(parsed.toString(), {
+          headers: { "User-Agent": BROWSER_UA },
+        });
+        if (amResp.ok) {
+          const html = await amResp.text();
+          let ldTitle = "";
+          let ldAuthor = "";
+          let ldDesc = "";
+          let ldYear = "";
+          let ldTracks: string[] = [];
+
+          const ldMatches = html.matchAll(
+            /<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi
+          );
+          for (const m of ldMatches) {
+            try {
+              const ld = JSON.parse(m[1]) as {
+                "@type"?: string;
+                name?: string;
+                description?: string;
+                datePublished?: string;
+                author?: { name?: string };
+                byArtist?: { name?: string };
+                track?: Array<{
+                  name?: string;
+                  byArtist?: { name?: string };
+                }>;
+              };
+              const t = ld["@type"] || "";
+              if (t.includes("MusicPlaylist") || t.includes("MusicAlbum")) {
+                if (ld.name) ldTitle = ld.name;
+                if (ld.author?.name) ldAuthor = ld.author.name;
+                if (ld.byArtist?.name) ldAuthor = ld.byArtist.name;
+                if (ld.description) ldDesc = ld.description;
+                if (ld.datePublished) {
+                  const ym = ld.datePublished.match(/\b(19\d{2}|20\d{2})\b/);
+                  if (ym) ldYear = ym[1];
+                }
+                if (Array.isArray(ld.track) && ld.track.length > 0) {
+                  ldTracks = ld.track
+                    .map((tr, idx) => {
+                      const n = tr.name?.trim();
+                      if (!n) return "";
+                      const by = tr.byArtist?.name?.trim();
+                      return by ? `${idx + 1}. ${n} — ${by}` : `${idx + 1}. ${n}`;
+                    })
+                    .filter(Boolean);
+                }
+              }
+            } catch {
+              // ignore invalid JSON-LD
+            }
+          }
+
+          const ogTitle = extractMetaTag(html, "og:title");
+          const ogDesc = extractMetaTag(html, "og:description");
+          const rawOgImage = extractMetaTag(html, "og:image");
+          const ogImage = rawOgImage.includes("bb.")
+            ? rawOgImage.replace(/\/\d+x\d+[a-z0-9-]*\.(jpg|png|webp)(\?.*)?$/i, "/1200x1200bb.jpg")
+            : rawOgImage;
+
+          if (ldTitle || ldTracks.length > 0 || ogTitle || ogImage) {
+            const albumMatch = ogTitle.match(/《([^》]+)》/);
+            const artistMatch =
+              ogTitle.match(/上(.+?)的专辑/) ||
+              ogTitle.match(/by\s+(.+?)\s+on\s+Apple Music/i);
+            const yearMatch = ogDesc.match(/\b(19\d{2}|20\d{2})\b/);
+            res.json({
+              source: "apple_music",
+              title:
+                ldTitle ||
+                albumMatch?.[1] ||
+                ogTitle.replace(/\s*[-–]\s*Apple Music.*$/i, "").trim(),
+              artist: ldAuthor || artistMatch?.[1]?.trim() || "",
+              genre: isPlaylist ? "Playlist" : "",
+              personnel: ldAuthor || artistMatch?.[1]?.trim() || "",
+              originalLabel: isPlaylist ? "Apple Music Playlist" : "",
+              originalYear: ldYear || yearMatch?.[1] || "",
+              originalRegion: country ? country.toUpperCase() : "JP",
+              reissueLabel: "",
+              reissueYear: "",
+              reissueRegion: "",
+              catalogNumber: "",
+              format: isPlaylist ? "Apple Music 播放列表" : "Apple Music",
+              notes: ldDesc || ogDesc,
+              coverArtCredit: "",
+              coverUrl: ogImage,
+              allImages: ogImage ? [ogImage] : [],
+              tracklist: ldTracks,
+            });
+            return;
+          }
+        }
+        res.status(404).json({
+          error: "未能从该 Apple Music 链接获取专辑或播放列表信息，请确认链接有效",
+        });
+        return;
+      }
+
+      // 2. Spotify (albums, tracks & playlists)
+      if (host.includes("open.spotify.com")) {
+        const sp = await resolveSpotifyUrl(parsed);
+        if (sp) {
+          res.json(sp);
+          return;
+        }
+        res.status(404).json({
+          error: "未能解析该 Spotify 链接，请确认是有效的专辑、播放列表或单曲公开链接",
+        });
+        return;
+      }
+
+      // 3. Deezer (albums & playlists)
+      if (host.includes("deezer.com")) {
+        const dzAlbumMatch = parsed.pathname.match(/\/album\/(\d+)/);
+        if (dzAlbumMatch) {
+          const dz = await lookupDeezerAlbum(dzAlbumMatch[1]);
+          if (dz) {
+            res.json(dz);
+            return;
+          }
+        }
+        const dzPlaylistMatch = parsed.pathname.match(/\/playlist\/(\d+)/);
+        if (dzPlaylistMatch) {
+          const dzPl = await lookupDeezerPlaylist(dzPlaylistMatch[1]);
+          if (dzPl) {
+            res.json(dzPl);
+            return;
+          }
+        }
+        res.status(404).json({
+          error: "未能从该 Deezer 链接获取信息，请确认包含 /album/ 或 /playlist/ 编号",
+        });
+        return;
+      }
+
+      // 4. MusicBrainz
+      if (host.includes("musicbrainz.org")) {
+        const mbMatch = parsed.pathname.match(/\/release\/([0-9a-f-]{36})/i);
+        if (mbMatch) {
+          const mb = await lookupMusicBrainzRelease(mbMatch[1]);
+          if (mb) {
+            res.json(mb);
+            return;
+          }
+        }
+        res.status(404).json({ error: "未能从该 MusicBrainz 链接获取发行信息" });
+        return;
+      }
+
+      // 5. Discogs
+      if (host.includes("discogs.com")) {
+        const releaseMatch = parsed.pathname.match(/\/release\/(\d+)(?:-(.+))?/);
+        const masterMatch = parsed.pathname.match(/\/master\/(\d+)(?:-(.+))?/);
+
+        if (releaseMatch) {
+          const dg = await lookupDiscogsRelease(releaseMatch[1]);
+          if (dg) {
+            res.json(dg);
+            return;
+          }
+        } else if (masterMatch && process.env.DISCOGS_TOKEN) {
+          const headers: Record<string, string> = {
+            "User-Agent": DISCOGS_USER_AGENT,
+            Authorization: `Discogs token=${process.env.DISCOGS_TOKEN}`,
+          };
+          const mResp = await fetchWithTimeout(
+            `https://api.discogs.com/masters/${masterMatch[1]}`,
+            { headers }
+          );
+          if (mResp.ok) {
+            const mData = (await mResp.json()) as { main_release?: number };
+            if (mData.main_release) {
+              const dg = await lookupDiscogsRelease(String(mData.main_release));
+              if (dg) {
+                res.json(dg);
+                return;
+              }
+            }
+          }
+        }
+
+        // Fallback when DISCOGS_TOKEN is not configured: check MusicBrainz URL-rel, or match descriptive URL slug
+        const canonicalDiscogs = `https://www.discogs.com${parsed.pathname.replace(/\/$/, "")}`;
+        try {
+          const mbUrlResp = await fetchWithTimeout(
+            `https://musicbrainz.org/ws/2/url?resource=${encodeURIComponent(
+              canonicalDiscogs
+            )}&inc=release-rels&fmt=json`,
+            { headers: { "User-Agent": MUSICBRAINZ_USER_AGENT, Accept: "application/json" } }
+          );
+          if (mbUrlResp.ok) {
+            const mbUrlData = (await mbUrlResp.json()) as {
+              relations?: Array<{ release?: { id?: string } }>;
+            };
+            const mbRelId = mbUrlData.relations?.find((r) => r.release?.id)?.release?.id;
+            if (mbRelId) {
+              const mb = await lookupMusicBrainzRelease(mbRelId);
+              if (mb) {
+                res.json({ ...mb, source: "discogs" });
+                return;
+              }
+            }
+          }
+        } catch {
+          // ignore MusicBrainz URL lookup failure
+        }
+
+        const slug = releaseMatch?.[2] || masterMatch?.[2];
+        if (slug) {
+          const cleanSlug = decodeURIComponent(slug).replace(/-/g, " ").trim();
+          const words = cleanSlug.split(/\s+/).filter(Boolean);
+          const candidates = [cleanSlug];
+          if (words.length > 5) {
+            candidates.push([...words.slice(0, 2), ...words.slice(-4)].join(" "));
+            candidates.push(words.slice(-4).join(" "));
+          }
+          let enriched: Awaited<ReturnType<typeof enrichFromItunesByTerm>> = null;
+          for (const cand of candidates) {
+            enriched = await enrichFromItunesByTerm("", cand);
+            if (enriched) break;
+          }
+          if (enriched) {
+            res.json({
+              source: "discogs",
+              title: enriched.title || cleanSlug,
+              artist: enriched.artist || "",
+              genre: enriched.genre || "",
+              personnel: enriched.artist || "",
+              originalLabel: enriched.label || "",
+              originalYear: enriched.year || "",
+              originalRegion: "JP",
+              reissueLabel: "",
+              reissueYear: "",
+              reissueRegion: "",
+              catalogNumber: "",
+              format: "Discogs（依据链接标题匹配）",
+              notes: "已根据链接中的发行信息载入封面与基础资料，可继续手动完善压片版次细节。",
+              coverArtCredit: "",
+              coverUrl: enriched.coverUrl || "",
+              allImages: enriched.coverUrl ? [enriched.coverUrl] : [],
+              tracklist: enriched.tracklist ?? [],
+            });
+            return;
+          }
+        }
+
+        res.status(400).json({
+          error:
+            "该 Discogs 链接需要配置 DISCOGS_TOKEN 才能读取完整压片详情，或请使用 Apple Music / Spotify / Deezer 专辑链接。",
+        });
+        return;
+      }
+
+      // 6. Generic OpenGraph + JSON-LD fallback (Bandcamp, Tidal, Qobuz, or direct image URL)
+      const pageResp = await fetchWithTimeout(parsed.toString(), {
+        headers: {
+          "User-Agent": BROWSER_UA,
+          Accept: "text/html,application/xhtml+xml,image/*,*/*;q=0.8",
+        },
+        redirect: "follow",
+      });
+
+      if (!pageResp.ok) {
+        res.status(pageResp.status).json({
+          error: `目标平台拒绝访问或链接失效 (HTTP ${pageResp.status})，建议使用 Apple Music / Spotify / Deezer 链接或手动录入`,
+        });
+        return;
+      }
+
+      const contentType = pageResp.headers.get("content-type") || "";
+      if (contentType.startsWith("image/")) {
+        res.json({
+          source: "image",
+          title: "",
+          artist: "",
+          genre: "",
+          personnel: "",
+          originalLabel: "",
+          originalYear: "",
+          reissueLabel: "",
+          reissueYear: "",
+          reissueRegion: "",
+          catalogNumber: "",
+          format: "Image URL",
+          notes: "",
+          coverArtCredit: "",
+          coverUrl: parsed.toString(),
+          allImages: [parsed.toString()],
+          tracklist: [],
+        });
+        return;
+      }
+
+      const html = await pageResp.text();
+      let ogTitle = extractMetaTag(html, "og:title");
+      let ogImage = extractMetaTag(html, "og:image");
+      const ogDesc = extractMetaTag(html, "og:description") || extractMetaTag(html, "description");
+      let artist = "";
+      let year = "";
+      let label = "";
+      let tracklist: string[] = [];
+
+      // Parse Bandcamp / schema.org MusicAlbum JSON-LD if present
+      const ldMatches = html.matchAll(
+        /<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi
+      );
+      for (const m of ldMatches) {
+        try {
+          const ld = JSON.parse(m[1]) as Record<string, unknown>;
+          const typeStr = String(ld["@type"] || "");
+          if (
+            typeStr.includes("MusicAlbum") ||
+            typeStr.includes("MusicPlaylist") ||
+            typeStr.includes("MusicRecording") ||
+            typeStr.includes("ItemList")
+          ) {
+            if (typeof ld.name === "string" && ld.name) ogTitle = ld.name;
+            if (typeof ld.image === "string" && ld.image) ogImage = ld.image;
+            const byArtist = ld.byArtist as { name?: string } | undefined;
+            const author = ld.author as { name?: string } | undefined;
+            if (byArtist?.name) artist = byArtist.name;
+            else if (author?.name) artist = author.name;
+            const pub = ld.publisher as { name?: string } | undefined;
+            if (pub?.name) label = pub.name;
+            if (typeof ld.datePublished === "string") {
+              const ym = ld.datePublished.match(/\b(19\d{2}|20\d{2})\b/);
+              if (ym) year = ym[1];
+            }
+            const trackObj = ld.track as
+              | Array<{ name?: string; byArtist?: { name?: string } }>
+              | { itemListElement?: Array<{ position?: number; item?: { name?: string }; name?: string }> }
+              | undefined;
+            const itemList = ld.itemListElement as
+              | Array<{ position?: number; item?: { name?: string }; name?: string }>
+              | undefined;
+            if (Array.isArray(trackObj)) {
+              const parsedTracks = trackObj
+                .map((el, idx) => {
+                  const name = el.name || "";
+                  if (!name) return "";
+                  const by = el.byArtist?.name?.trim();
+                  return by ? `${idx + 1}. ${name} — ${by}` : `${idx + 1}. ${name}`;
+                })
+                .filter(Boolean);
+              if (parsedTracks.length > 0) tracklist = parsedTracks;
+            } else if (Array.isArray(trackObj?.itemListElement)) {
+              const parsedTracks = trackObj.itemListElement
+                .map((el, idx) => {
+                  const name = el.item?.name || el.name || "";
+                  if (!name) return "";
+                  const pos = el.position ?? idx + 1;
+                  return `${pos}. ${name}`;
+                })
+                .filter(Boolean);
+              if (parsedTracks.length > 0) tracklist = parsedTracks;
+            } else if (Array.isArray(itemList)) {
+              const parsedTracks = itemList
+                .map((el, idx) => {
+                  const name = el.item?.name || el.name || "";
+                  if (!name) return "";
+                  const pos = el.position ?? idx + 1;
+                  return `${pos}. ${name}`;
+                })
+                .filter(Boolean);
+              if (parsedTracks.length > 0) tracklist = parsedTracks;
+            }
+          }
+        } catch {
+          // ignore malformed JSON-LD
+        }
+      }
+
+      // Bandcamp og:title format: "Album Name, by Artist Name"
+      if (!artist && ogTitle.includes(", by ")) {
+        const parts = ogTitle.split(", by ");
+        ogTitle = parts[0].trim();
+        artist = parts.slice(1).join(", by ").trim();
+      }
+      if (!year && ogDesc) {
+        const ym = ogDesc.match(/\b(19\d{2}|20\d{2})\b/);
+        if (ym) year = ym[1];
+      }
+
+      if (!ogTitle && !ogImage) {
+        res.status(422).json({
+          error: "该页面未提供公开的专辑元数据（可能受反爬限制），请改用 Apple Music / Spotify / Deezer 链接或手动录入",
+        });
+        return;
+      }
+
+      res.json({
+        source: "web",
+        title: ogTitle,
+        artist,
+        genre: "",
+        personnel: artist,
+        originalLabel: label,
+        originalYear: year,
+        originalRegion: "JP",
+        reissueLabel: "",
+        reissueYear: "",
+        reissueRegion: "",
+        catalogNumber: "",
+        format: host,
+        notes: ogDesc,
+        coverArtCredit: "",
+        coverUrl: ogImage,
+        allImages: ogImage ? [ogImage] : [],
+        tracklist,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "链接解析超时或失败";
+      res.status(500).json({ error: `链接解析失败：${msg}` });
+    }
+  });
+
+  if (process.env.NODE_ENV !== "production") {
+    const { createServer: createViteServer } = await import("vite");
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: "spa",
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.resolve(__dirname, "dist");
+    app.use(express.static(distPath));
+    app.get("*", (_req: Request, res: Response) => {
+      res.sendFile(path.join(distPath, "index.html"));
+    });
+  }
+
+  app.listen(PORT, "0.0.0.0", () => {
+    console.log(`SleeveNote server running at http://localhost:${PORT}`);
+  });
+}
+
+startServer();

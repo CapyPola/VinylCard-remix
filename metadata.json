@@ -1,0 +1,6 @@
+{
+  "name": "SleeveNote — 唱片档案卡片工作室",
+  "description": "接入流媒体平台与 Discogs 数据库，结合 AI 检索专辑背景与乐评，生成高保真可打印、可导出无损图片的实体唱片档案卡片。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

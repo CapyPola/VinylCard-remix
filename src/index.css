@@ -1,0 +1,385 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Plus Jakarta Sans", "Noto Sans SC", "PingFang SC", sans-serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Plus Jakarta Sans", "Noto Sans SC", "PingFang SC", sans-serif;
+  --font-card: "Plus Jakarta Sans", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  color-scheme: light;
+  --am-bg: #f5f5f7;
+  --am-text: #1d1d1f;
+  --am-text-secondary: #6e6e73;
+  --am-accent: #1d1d1f;
+  --am-accent-hover: #000000;
+  --am-accent-soft: rgba(0, 0, 0, 0.1);
+  --am-hairline: rgba(0, 0, 0, 0.08);
+  --am-surface-tint: rgba(255, 255, 255, 0.42);
+  --am-dialog-shadow: rgba(0, 0, 0, 0.16);
+}
+
+html.dark {
+  color-scheme: dark;
+  --am-bg: #1c1c1e;
+  --am-text: #f5f5f7;
+  --am-text-secondary: #98989d;
+  --am-accent: #f5f5f7;
+  --am-accent-hover: #ffffff;
+  --am-accent-soft: rgba(255, 255, 255, 0.18);
+  --am-hairline: rgba(255, 255, 255, 0.1);
+  --am-surface-tint: rgba(34, 34, 38, 0.46);
+  --am-dialog-shadow: rgba(0, 0, 0, 0.48);
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--am-bg);
+    color: var(--am-text);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+    user-select: none;
+    -webkit-user-select: none;
+    transition: background-color 260ms ease, color 260ms ease;
+  }
+
+  input,
+  textarea,
+  [contenteditable="true"] {
+    user-select: text;
+    -webkit-user-select: text;
+  }
+
+  img {
+    -webkit-user-drag: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  html::-webkit-scrollbar,
+  body::-webkit-scrollbar {
+    display: none;
+  }
+
+  ::selection {
+    background: var(--am-accent-soft);
+    color: var(--am-text);
+  }
+}
+
+/* Neutral Base Canvas Backdrop (Dynamic cover color Gaussian blur layer overlays on top) */
+.am-canvas-bg {
+  background-color: #f5f5f7;
+}
+
+html.dark .am-canvas-bg {
+  background-color: #1c1c1e;
+}
+
+/* Translucent Middle Editor Pane */
+.am-editor-pane {
+  background: rgba(255, 255, 255, 0.34);
+  backdrop-filter: blur(32px) saturate(195%);
+  -webkit-backdrop-filter: blur(32px) saturate(195%);
+}
+
+html.dark .am-editor-pane {
+  background: rgba(28, 28, 30, 0.44);
+  backdrop-filter: blur(32px) saturate(195%);
+  -webkit-backdrop-filter: blur(32px) saturate(195%);
+}
+
+/* Apple Music Left Sidebar Frosted Glass */
+.am-glass-sidebar {
+  background: rgba(248, 248, 250, 0.56);
+  backdrop-filter: blur(34px) saturate(200%);
+  -webkit-backdrop-filter: blur(34px) saturate(200%);
+  border-color: rgba(0, 0, 0, 0.07);
+}
+
+html.dark .am-glass-sidebar {
+  background: rgba(34, 34, 36, 0.58);
+  backdrop-filter: blur(34px) saturate(200%);
+  -webkit-backdrop-filter: blur(34px) saturate(200%);
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+/* Floating Frosted Control Capsule (Zoom / 3D control dock matching Apple Music theme) */
+.am-glass-capsule {
+  background: rgba(255, 255, 255, 0.56);
+  backdrop-filter: blur(60px) saturate(220%);
+  -webkit-backdrop-filter: blur(60px) saturate(220%);
+  border-width: 0.5px;
+  border-style: solid;
+  border-color: rgba(0, 0, 0, 0.2);
+  box-shadow: inset 0 0 0 1px #fff3, 0 8px 40px var(--am-dialog-shadow);
+}
+
+html.dark .am-glass-capsule {
+  background: rgba(38, 38, 42, 0.58);
+  backdrop-filter: blur(60px) saturate(220%);
+  -webkit-backdrop-filter: blur(60px) saturate(220%);
+  border-width: 0.5px;
+  border-style: solid;
+  border-color: rgba(0, 0, 0, 0.2);
+  box-shadow: inset 0 0 0 1px #fff3, 0 8px 40px var(--am-dialog-shadow);
+}
+
+/* Translucent Structural Glass Card / Section */
+.am-glass-card {
+  background: rgba(255, 255, 255, 0.44);
+  backdrop-filter: blur(28px) saturate(190%);
+  -webkit-backdrop-filter: blur(28px) saturate(190%);
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  box-shadow:
+    0 4px 20px rgba(0, 0, 0, 0.03),
+    inset 0 1px 0 rgba(255, 255, 255, 0.78);
+}
+
+html.dark .am-glass-card {
+  background: rgba(44, 44, 48, 0.44);
+  backdrop-filter: blur(28px) saturate(190%);
+  -webkit-backdrop-filter: blur(28px) saturate(190%);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow:
+    0 6px 24px rgba(0, 0, 0, 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+/* Frosted Glass Popover / Dropdown Menu (Apple Music exact style) */
+.am-glass-dropdown {
+  background: rgba(255, 255, 255, 0.56);
+  backdrop-filter: blur(60px) saturate(220%);
+  -webkit-backdrop-filter: blur(60px) saturate(220%);
+  border-width: 0.5px;
+  border-style: solid;
+  border-color: rgba(0, 0, 0, 0.2);
+  box-shadow: inset 0 0 0 1px #fff3, 0 8px 40px var(--am-dialog-shadow);
+}
+
+html.dark .am-glass-dropdown {
+  background: rgba(38, 38, 42, 0.58);
+  backdrop-filter: blur(60px) saturate(220%);
+  -webkit-backdrop-filter: blur(60px) saturate(220%);
+  border-width: 0.5px;
+  border-style: solid;
+  border-color: rgba(0, 0, 0, 0.2);
+  box-shadow: inset 0 0 0 1px #fff3, 0 8px 40px var(--am-dialog-shadow);
+}
+
+/* Frosted Glass Input & Textarea (clean 0.5px border, no outer shadow/ring effects) */
+.am-glass-input {
+  background: rgba(255, 255, 255, 0.46);
+  backdrop-filter: blur(22px) saturate(185%);
+  -webkit-backdrop-filter: blur(22px) saturate(185%);
+  border: 0.5px solid rgba(0, 0, 0, 0.15);
+  box-shadow: none;
+  color: #1d1d1f;
+  transition: border-color 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.am-glass-input:hover {
+  background: rgba(255, 255, 255, 0.64);
+  border-color: rgba(0, 0, 0, 0.24);
+  box-shadow: none;
+}
+
+.am-glass-input:focus,
+.am-glass-input:focus-within {
+  background: rgba(255, 255, 255, 0.78);
+  border-color: rgba(0, 0, 0, 0.36);
+  box-shadow: none;
+  outline: none;
+}
+
+html.dark .am-glass-input {
+  background: rgba(48, 48, 52, 0.46);
+  border: 0.5px solid rgba(255, 255, 255, 0.16);
+  box-shadow: none;
+  color: #f5f5f7;
+}
+
+html.dark .am-glass-input:hover {
+  background: rgba(58, 58, 62, 0.6);
+  border-color: rgba(255, 255, 255, 0.26);
+  box-shadow: none;
+}
+
+html.dark .am-glass-input:focus,
+html.dark .am-glass-input:focus-within {
+  background: rgba(58, 58, 62, 0.74);
+  border-color: rgba(255, 255, 255, 0.4);
+  box-shadow: none;
+  outline: none;
+}
+
+textarea.am-glass-input::-webkit-resizer {
+  display: none;
+}
+
+input[type="range"] {
+  border: none !important;
+  outline: none !important;
+  box-shadow: none !important;
+  background: transparent;
+}
+
+input[type="range"]::-webkit-slider-runnable-track {
+  border: none !important;
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+input[type="range"]::-moz-range-track {
+  border: none !important;
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+/* Flat Monochrome Buttons (border only, no gradients/shadows/scale/glow effects) */
+.am-glass-btn {
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border: 0.5px solid rgba(0, 0, 0, 0.22);
+  box-shadow: none;
+  color: #1d1d1f;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.am-glass-btn:hover:not(:disabled) {
+  background: rgba(0, 0, 0, 0.05);
+  border-color: rgba(0, 0, 0, 0.34);
+  box-shadow: none;
+}
+
+html.dark .am-glass-btn {
+  background: transparent;
+  border: 0.5px solid rgba(255, 255, 255, 0.24);
+  box-shadow: none;
+  color: #f5f5f7;
+}
+
+html.dark .am-glass-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.38);
+}
+
+/* Flat Solid Monochrome Primary / Contrast Action Button (no gradients/shadows/glow) */
+.am-glass-btn-primary,
+.am-glass-btn-contrast {
+  background: #1d1d1f;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border: 1px solid #1d1d1f;
+  box-shadow: none;
+  color: #ffffff;
+  transition: background-color 140ms ease, border-color 140ms ease, opacity 140ms ease;
+}
+
+.am-glass-btn-primary:hover:not(:disabled),
+.am-glass-btn-contrast:hover:not(:disabled) {
+  background: #000000;
+  border-color: #000000;
+  box-shadow: none;
+}
+
+html.dark .am-glass-btn-primary,
+html.dark .am-glass-btn-contrast {
+  background: #f5f5f7;
+  border: 1px solid #f5f5f7;
+  box-shadow: none;
+  color: #1d1d1f;
+}
+
+html.dark .am-glass-btn-primary:hover:not(:disabled),
+html.dark .am-glass-btn-contrast:hover:not(:disabled) {
+  background: #ffffff;
+  border-color: #ffffff;
+}
+
+/* Modal Frosted Surface (12px blur) */
+.am-glass-modal {
+  background: rgba(245, 245, 247, 0.78);
+  backdrop-filter: blur(12px) saturate(165%);
+  -webkit-backdrop-filter: blur(12px) saturate(165%);
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  box-shadow: 0 32px 84px rgba(0, 0, 0, 0.22);
+}
+
+html.dark .am-glass-modal {
+  background: rgba(30, 30, 32, 0.78);
+  backdrop-filter: blur(12px) saturate(165%);
+  -webkit-backdrop-filter: blur(12px) saturate(165%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 32px 84px rgba(0, 0, 0, 0.56);
+}
+
+/* Legacy glass helpers kept compatible */
+.glass-panel {
+  background: rgba(255, 255, 255, 0.52);
+  backdrop-filter: blur(28px) saturate(195%);
+  -webkit-backdrop-filter: blur(28px) saturate(195%);
+  border: 1px solid rgba(255, 255, 255, 0.75);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.06);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Hide scrollbars cleanly while keeping full wheel/touch scrolling */
+.no-scrollbar,
+.studio-scroll {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar,
+.studio-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+/* Print Stylesheet: hides studio UI and prints exact archival A4 sheet */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 0mm;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #171513 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only-root {
+    display: block !important;
+    position: relative !important;
+    width: 210mm !important;
+    min-height: 297mm !important;
+    margin: 0 auto !important;
+    overflow: hidden !important;
+    background: #ffffff !important;
+  }
+
+  .print-card-frame {
+    break-inside: avoid;
+    page-break-inside: avoid;
+    box-shadow: none !important;
+  }
+}
