@@ -437,6 +437,39 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
             className="am-glass-input w-full rounded-xl px-3.5 py-1.5 font-mono text-sm"
           />
         </label>
+
+        {card.cardFormat === "cd" && (
+          <div className="mt-4 space-y-2 pt-3 border-t border-black/[0.06] dark:border-white/[0.08]">
+            <span className="block text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
+              CD 盒厚度与 3 段式折叠脊宽预设
+            </span>
+            <div className="grid grid-cols-3 gap-2">
+              {[
+                { thickness: 5, label: "5mm 纤薄卡盒", desc: "Slim / 窄脊" },
+                { thickness: 10, label: "10mm 标准珠宝盒", desc: "Standard / 经典" },
+                { thickness: 12, label: "12mm 厚装装帧", desc: "DigiPak / 宽脊" },
+              ].map((opt) => (
+                <button
+                  key={opt.thickness}
+                  type="button"
+                  onClick={() => setField("cdSpineThickness", opt.thickness)}
+                  className={`am-glass-btn rounded-xl px-2.5 py-2 text-left transition-all ${
+                    (card.cdSpineThickness ?? 10) === opt.thickness
+                      ? "ring-2 ring-black dark:ring-white bg-black/[0.04] dark:bg-white/[0.08]"
+                      : ""
+                  }`}
+                >
+                  <div className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                    {opt.label}
+                  </div>
+                  <div className="text-[10px] text-[#6E6E73] dark:text-[#98989D]">
+                    {opt.desc}
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* 2.5. Fold-Over Purchase Info */}

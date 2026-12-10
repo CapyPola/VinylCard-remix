@@ -1,4 +1,4 @@
-import React, { useRef } from "react";
+import React, { useRef, useState } from "react";
 import {
   Disc3,
   Download,
@@ -32,6 +32,14 @@ export const SavedArchivePanel: React.FC<SavedArchivePanelProps> = ({
   onImportArchiveFile,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [filterCategory, setFilterCategory] = useState<"all" | "lp" | "cd">("all");
+
+  const filteredCards = savedCards.filter((c) => {
+    const fmt = c.cardFormat ?? "lp";
+    if (filterCategory === "lp") return fmt === "lp";
+    if (filterCategory === "cd") return fmt === "cd";
+    return true;
+  });
 
   return (
     <div className="space-y-6">
@@ -78,7 +86,7 @@ export const SavedArchivePanel: React.FC<SavedArchivePanelProps> = ({
               本机缓存档案库（{savedCards.length}）
             </h3>
             <p className="mt-1 text-xs text-[#6E6E73] dark:text-[#98989D]">
-              自动存储在本机浏览器缓存中，关闭网页重新打开后仍可正常显示与编辑
+              自动存储在本机浏览器缓存中，支持分类筛选与导入导出
             </p>
           </div>
 
@@ -116,14 +124,52 @@ export const SavedArchivePanel: React.FC<SavedArchivePanelProps> = ({
           </div>
         </div>
 
-        {savedCards.length === 0 ? (
+        {/* Category Filter Tabs */}
+        <div className="mb-4 flex items-center gap-1.5 border-b border-black/[0.06] pb-3 dark:border-white/[0.08]">
+          <button
+            type="button"
+            onClick={() => setFilterCategory("all")}
+            className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
+              filterCategory === "all"
+                ? "bg-[#1D1D1F] text-white dark:bg-white dark:text-black"
+                : "am-glass-btn text-[#6E6E73] dark:text-[#98989D]"
+            }`}
+          >
+            全部 ({savedCards.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setFilterCategory("lp")}
+            className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
+              filterCategory === "lp"
+                ? "bg-[#1D1D1F] text-white dark:bg-white dark:text-black"
+                : "am-glass-btn text-[#6E6E73] dark:text-[#98989D]"
+            }`}
+          >
+            黑胶 LP ({savedCards.filter((c) => (c.cardFormat ?? "lp") === "lp").length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setFilterCategory("cd")}
+            className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
+              filterCategory === "cd"
+                ? "bg-[#1D1D1F] text-white dark:bg-white dark:text-black"
+                : "am-glass-btn text-[#6E6E73] dark:text-[#98989D]"
+            }`}
+          >
+            CD 迷你卡 ({savedCards.filter((c) => c.cardFormat === "cd").length})
+          </button>
+        </div>
+
+        {filteredCards.length === 0 ? (
           <div className="am-glass-card rounded-2xl border-dashed border-black/15 py-10 text-center text-sm text-[#6E6E73] dark:border-white/15 dark:text-[#98989D]">
-            暂无已保存的唱片卡片。点击「保存至档案库」即可归档，或导入本地档案文件。
+            当前分类下暂无已保存的唱片卡片。
           </div>
         ) : (
           <div className="divide-y divide-black/[0.06] border-t border-black/[0.06] dark:divide-white/[0.08] dark:border-white/[0.08]">
-            {savedCards.map((c) => {
+            {filteredCards.map((c) => {
               const isCurrent = c.id === activeCardId;
+              const isCd = c.cardFormat === "cd";
               const metaLine = [
                 c.genre,
                 c.originalLabel,
@@ -141,7 +187,7 @@ export const SavedArchivePanel: React.FC<SavedArchivePanelProps> = ({
                       : ""
                   }`}
                 >
-                  <div className="h-12 w-12 shrink-0 overflow-hidden rounded-xl border border-black/10 bg-[#F2F2F7] shadow-2xs dark:border-white/12 dark:bg-[#2C2C2E]">
+                  <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-xl border border-black/10 bg-[#F2F2F7] shadow-2xs dark:border-white/12 dark:bg-[#2C2C2E]">
                     {c.coverUrl ? (
                       <img
                         src={resolveDisplayCoverUrl(c.coverUrl)}
@@ -154,11 +200,16 @@ export const SavedArchivePanel: React.FC<SavedArchivePanelProps> = ({
                         <Disc3 className="h-5 w-5" />
                       </div>
                     )}
+                    <span className="absolute bottom-1 right-1 rounded-[4px] bg-black/60 px-1 py-0.5 text-[8px] font-bold text-white uppercase backdrop-blur-xs">
+                      {isCd ? "CD" : "LP"}
+                    </span>
                   </div>
 
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-sm font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
-                      {c.title || "未命名专辑"}
+                    <div className="flex items-center gap-2">
+                      <span className="truncate text-sm font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                        {c.title || "未命名专辑"}
+                      </span>
                     </div>
                     <div className="truncate text-[11px] text-[#6E6E73] tabular-nums dark:text-[#98989D]">
                       {metaLine || "无元数据"}

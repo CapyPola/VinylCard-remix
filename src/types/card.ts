@@ -116,6 +116,8 @@ export interface VinylCardData {
   moduleFonts?: Partial<Record<CardTextModuleId, CardFontPresetId>>;
   paperStock: PaperStock;
   printSize: PrintSize;
+  cardFormat?: "lp" | "cd";
+  cdSpineThickness?: number;
   coverShadow: number | CoverShadowStyle;
   showCropMarks: boolean;
   updatedAt: number;
@@ -322,6 +324,8 @@ export const ADVENTURE_PRESET: VinylCardData = {
   id: "preset-adventure",
   paperStock: rawAdventure.paperStock as PaperStock,
   printSize: rawAdventure.printSize as PrintSize,
+  cardFormat: "lp",
+  cdSpineThickness: 10,
   moduleFonts: (rawAdventure.moduleFonts ?? {}) as Partial<
     Record<CardTextModuleId, CardFontPresetId>
   >,
@@ -359,6 +363,8 @@ export const BLANK_CARD: VinylCardData = {
   coverArtNote: "在此记录专辑封面视觉概念或背后的艺术故事。",
   paperStock: "crisp-white",
   printSize: "95x210",
+  cardFormat: "lp",
+  cdSpineThickness: 10,
   coverShadow: 0,
   showCropMarks: false,
   updatedAt: Date.now(),

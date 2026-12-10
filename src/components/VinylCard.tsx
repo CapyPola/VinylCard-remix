@@ -201,7 +201,6 @@ export const VinylCard: React.FC<VinylCardProps> = ({
         fontFamily: backFont,
       }}
     >
-      {/* Top 15px Half of the 30px Color Bar (meets the front 15px half at the fold crease) */}
       <div
         className="h-[15px] w-full shrink-0 transition-colors duration-200"
         style={{ backgroundColor: effectiveBarColor }}
@@ -213,7 +212,6 @@ export const VinylCard: React.FC<VinylCardProps> = ({
           backProps.className ?? ""
         }`}
       >
-        {/* Header & Album Reference */}
         <div>
           <div className="flex items-center justify-between text-[10.5px] leading-[14px] font-semibold tracking-[0.08em] opacity-55">
             <span>购入记录</span>
@@ -249,7 +247,6 @@ export const VinylCard: React.FC<VinylCardProps> = ({
           </div>
         </div>
 
-        {/* Main Purchase Details */}
         <div className="my-auto space-y-[16px] py-[8px] tabular-nums">
           <div
             className="flex items-center justify-between gap-4 border-b border-dashed pb-[10px]"
@@ -285,7 +282,6 @@ export const VinylCard: React.FC<VinylCardProps> = ({
           </div>
         </div>
 
-        {/* Clean Bottom Genre / Archive Anchor */}
         <div
           className="flex items-center justify-end pt-[10px] text-[9.5px] leading-[13px] opacity-50"
           style={{ borderTop: `1px solid ${stock.subtleRuleHex}` }}
@@ -316,13 +312,11 @@ export const VinylCard: React.FC<VinylCardProps> = ({
         height: `${sizeSpec.frontHeightPxPreview}px`,
       }}
     >
-      {/* Top 15px Half of the 30px Color Bar */}
       <div
         className="h-[15px] w-full shrink-0 transition-colors duration-200"
         style={{ backgroundColor: effectiveBarColor }}
       />
 
-      {/* Top Genre / Style Header */}
       <div
         {...genreProps}
         className={`mt-[5px] mb-[10px] shrink-0 text-right ${genreProps.className ?? ""}`}
@@ -336,7 +330,6 @@ export const VinylCard: React.FC<VinylCardProps> = ({
         </div>
       </div>
 
-      {/* Square 1:1 Album Cover Art with stepless 4-sided shadow */}
       <div
         className="relative aspect-square w-full shrink-0 bg-[#ECE8DF]"
         style={{ boxShadow: shadowSpec.cssBoxShadow }}
@@ -348,206 +341,138 @@ export const VinylCard: React.FC<VinylCardProps> = ({
               alt={`${card.title} album cover`}
               referrerPolicy="no-referrer"
               draggable={false}
-              className="pointer-events-none block h-full w-full object-cover object-center select-none"
+              className="h-full w-full object-cover"
             />
           ) : (
-            <div className="flex h-full w-full flex-col items-center justify-center bg-[#E4DFD4] px-6 text-center text-[#5A554C]">
-              <Disc3 className="mb-3 h-10 w-10 stroke-[1.25] opacity-60" />
-              <div className="text-xs font-semibold tracking-wider uppercase opacity-75">
-                {card.originalLabel || "Archival Sleeve"}
-              </div>
-              <div className="mt-1 text-[10.5px] opacity-60">
-                上传图片或解析链接以载入唱片封面
-              </div>
+            <div className="flex h-full w-full items-center justify-center text-xs text-[#86868B] dark:text-[#636366]">
+              无封面图片
             </div>
           )}
         </div>
       </div>
 
-      {/* Album Title */}
-      <div
-        {...titleProps}
-        className={`mt-[8px] shrink-0 ${titleProps.className ?? ""}`}
-        style={{ fontFamily: getModuleFont("title") }}
-      >
-        <h2
-          className="text-[20px] leading-[23px] font-bold tracking-[-0.02em] break-words"
-          style={{ color: stock.inkHex }}
-        >
-          {card.title.trim() || "Untitled Album"}
-        </h2>
-      </div>
-      <div
-        className="mt-[4px] h-[1.5px] w-full shrink-0"
-        style={{ backgroundColor: stock.ruleHex }}
-      />
-
-      {/* Two-column Personnel & Edition Metadata */}
-      <div className="flex shrink-0 items-center py-[4px]">
-        {/* Left: Personnel */}
-        <div
-          {...personnelProps}
-          className={`${
-            hasRightColumn ? "w-[56%] pr-[12px]" : "w-full"
-          } text-[10px] leading-[14px] font-medium break-words self-center ${
-            personnelProps.className ?? ""
-          }`}
-          style={{ color: stock.inkHex, fontFamily: getModuleFont("personnel") }}
-        >
-          <div className="whitespace-pre-line break-words">
-            {card.personnel.trim() || "—"}
+      <div className="mt-[12px] flex flex-1 flex-col justify-between">
+        <div>
+          <div
+            {...titleProps}
+            className={`mb-[4px] ${titleProps.className ?? ""}`}
+            style={{ fontFamily: getModuleFont("title") }}
+          >
+            <div className="text-[24px] leading-[28px] font-extrabold tracking-[-0.02em]">
+              {card.title.trim() || "Album Title"}
+            </div>
           </div>
-        </div>
 
-        {hasRightColumn && (
-          <>
-            {/* Center vertical divider */}
-            <div
-              className="w-px self-stretch my-[1px] shrink-0"
-              style={{ backgroundColor: stock.ruleHex }}
-            />
+          <div
+            {...personnelProps}
+            className={`mb-[8px] flex items-center justify-between gap-3 text-[12px] leading-[16px] font-semibold tracking-[-0.01em] opacity-85 ${
+              personnelProps.className ?? ""
+            }`}
+            style={{ fontFamily: getModuleFont("personnel") }}
+          >
+            <div className="min-w-0 truncate">{card.personnel.trim() || "Artist / Musician"}</div>
+            {card.catalogNumber.trim() && (
+              <div className="shrink-0 font-mono text-[11px] opacity-75">
+                {card.catalogNumber.trim()}
+              </div>
+            )}
+          </div>
 
-            {/* Right: Edition & Catalog info */}
+          {(hasOriginalMeta || hasReissueMeta) && (
             <div
               {...editionMetaProps}
-              className={`min-w-0 flex-1 pl-[12px] flex flex-col justify-center text-right text-[9.5px] leading-[13px] font-medium tabular-nums self-center ${
+              className={`mb-[8px] flex flex-wrap items-center gap-x-[12px] gap-y-[2px] text-[10px] leading-[14px] font-medium opacity-65 ${
                 editionMetaProps.className ?? ""
               }`}
-              style={{ color: stock.inkHex, fontFamily: getModuleFont("editionMeta") }}
+              style={{ fontFamily: getModuleFont("editionMeta") }}
             >
-              {hasOriginalMeta && (
-                <div className="flex items-center justify-end gap-[4px] text-right break-words">
-                  <span
-                    className="inline-flex items-center justify-center rounded-full shrink-0"
-                    style={{
-                      width: "12px",
-                      height: "12px",
-                      backgroundColor: stock.inkHex,
-                      color: stock.bgHex,
-                      fontSize: "7.5px",
-                      fontWeight: 700,
-                      lineHeight: 1,
-                      textAlign: "center",
-                    }}
-                  >
-                    首
-                  </span>
-                  <span className="break-words">{originalParts.join(" / ")}</span>
+              {originalParts.length > 0 && (
+                <div className="flex items-center gap-[4px]">
+                  <span className="font-semibold uppercase tracking-wider opacity-50">ORIG</span>
+                  <span>{originalParts.join(" / ")}</span>
                 </div>
               )}
-
-              {hasReissueMeta && (
-                <div className="mt-[2px] flex items-center justify-end gap-[4px] text-right break-words">
-                  <span
-                    className="inline-flex items-center justify-center rounded-full shrink-0"
-                    style={{
-                      width: "12px",
-                      height: "12px",
-                      backgroundColor: stock.inkHex,
-                      color: stock.bgHex,
-                      fontSize: "7.5px",
-                      fontWeight: 700,
-                      lineHeight: 1,
-                      textAlign: "center",
-                    }}
-                  >
-                    再
-                  </span>
-                  <span className="break-words">{reissueParts.join(" / ")}</span>
-                </div>
-              )}
-
-              {card.catalogNumber.trim() && (
-                <div className="mt-[2px] tracking-[0.01em] tabular-nums break-words">
-                  {card.catalogNumber.trim()}
+              {reissueParts.length > 0 && (
+                <div className="flex items-center gap-[4px]">
+                  <span className="font-semibold uppercase tracking-wider opacity-50">REISSUE</span>
+                  <span>{reissueParts.join(" / ")}</span>
                 </div>
               )}
             </div>
-          </>
-        )}
-      </div>
-      <div
-        className="h-[1.5px] w-full shrink-0"
-        style={{ backgroundColor: stock.ruleHex }}
-      />
+          )}
 
-      {/* Body Sections */}
-      <div className="flex-1 overflow-hidden">
-        {card.tagline.trim() && (
-          <>
-            <div
-              {...taglineProps}
-              className={`py-[4.5px] text-[10.5px] leading-[14px] font-bold break-words ${
-                taglineProps.className ?? ""
-              }`}
-              style={{ color: stock.inkHex, fontFamily: getModuleFont("tagline") }}
-            >
-              {card.tagline.trim()}
-            </div>
-            <div
-              className="h-px w-full"
-              style={{ backgroundColor: stock.subtleRuleHex }}
-            />
-          </>
-        )}
+          <div
+            className="mb-[8px] h-px w-full"
+            style={{ backgroundColor: stock.ruleHex }}
+          />
 
-        {card.editionInfo.trim() && (
-          <>
-            <div
-              {...editionInfoProps}
-              className={`py-[4px] ${editionInfoProps.className ?? ""}`}
-              style={{ fontFamily: getModuleFont("editionInfo") }}
-            >
+          {card.tagline.trim() && (
+            <>
               <div
-                className="mb-[4px] text-[9px] leading-[12px] font-bold tracking-[0.02em]"
-                style={{ color: stock.inkHex }}
+                {...taglineProps}
+                className={`py-[4px] text-[11px] leading-[15px] font-bold tracking-[-0.01em] ${
+                  taglineProps.className ?? ""
+                }`}
+                style={{ fontFamily: getModuleFont("tagline") }}
               >
-                版本信息
+                {card.tagline.trim()}
               </div>
-              <p
-                className="text-[8.2px] leading-[11.5px] whitespace-pre-line break-words"
-                style={{ color: stock.inkHex }}
+              <div
+                className="h-px w-full"
+                style={{ backgroundColor: stock.subtleRuleHex }}
+              />
+            </>
+          )}
+
+          {card.editionInfo.trim() && (
+            <>
+              <div
+                {...editionInfoProps}
+                className={`py-[4px] text-[9.5px] leading-[13.5px] font-medium opacity-85 ${
+                  editionInfoProps.className ?? ""
+                }`}
+                style={{ fontFamily: getModuleFont("editionInfo") }}
               >
                 {card.editionInfo.trim()}
-              </p>
-            </div>
-            <div
-              className="h-px w-full"
-              style={{ backgroundColor: stock.subtleRuleHex }}
-            />
-          </>
-        )}
-
-        {awards.length > 0 && (
-          <>
-            <div
-              {...awardsProps}
-              className={`py-[4px] ${awardsProps.className ?? ""}`}
-              style={{ fontFamily: getModuleFont("awards") }}
-            >
-              <div
-                className="mb-[4px] text-[9px] leading-[12px] font-bold tracking-[0.02em]"
-                style={{ color: stock.inkHex }}
-              >
-                奖项/评价
               </div>
-              <ul className="space-y-[3px] text-[8.2px] leading-[11.5px]">
-                {awards.map((item, idx) => (
-                  <li key={idx} className="flex items-start">
-                    <span className="w-[9px] shrink-0 font-bold">·</span>
-                    <span className="min-w-0 flex-1 break-words">
-                      {item.trim().replace(/^[·•\-]\s*/, "")}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-            <div
-              className="h-px w-full"
-              style={{ backgroundColor: stock.subtleRuleHex }}
-            />
-          </>
-        )}
+              <div
+                className="h-px w-full"
+                style={{ backgroundColor: stock.subtleRuleHex }}
+              />
+            </>
+          )}
+
+          {awards.length > 0 && (
+            <>
+              <div
+                {...awardsProps}
+                className={`py-[4px] ${awardsProps.className ?? ""}`}
+                style={{ fontFamily: getModuleFont("awards") }}
+              >
+                <div
+                  className="mb-[4px] text-[9px] leading-[12px] font-bold tracking-[0.02em]"
+                  style={{ color: stock.inkHex }}
+                >
+                  专业评价与奖项
+                </div>
+                <ul className="space-y-[3px] text-[8.5px] leading-[12px]">
+                  {awards.map((item, idx) => (
+                    <li key={idx} className="flex items-start">
+                      <span className="w-[9px] shrink-0 font-bold">·</span>
+                      <span className="min-w-0 flex-1 whitespace-pre-line break-words font-medium">
+                        {item.trim().replace(/^[·•\-]\s*/, "")}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              <div
+                className="h-px w-full"
+                style={{ backgroundColor: stock.subtleRuleHex }}
+              />
+            </>
+          )}
+        </div>
 
         {tracks.length > 0 && (
           <>
@@ -641,14 +566,102 @@ export const VinylCard: React.FC<VinylCardProps> = ({
     );
   };
 
+  const renderCdCard = () => {
+    const spineWidth = Math.max(28, Math.round((card.cdSpineThickness ?? 10) * 3.8));
+    const isCdUnfolded = viewMode === "unfolded";
+    const isCdFront = viewMode === "front";
+    const isCdBack = viewMode === "back";
+
+    return (
+      <div
+        className="flex h-full w-full overflow-hidden"
+        style={{
+          backgroundColor: stock.bgHex,
+          color: stock.inkHex,
+          fontFamily: "var(--font-card)",
+          width: `${sizeSpec.widthPxPreview}px`,
+          height: `${totalHeightPx}px`,
+        }}
+      >
+        {(isCdUnfolded || isCdBack) && (
+          <div
+            className="flex flex-col justify-between border-r border-dashed px-2 py-4 text-[9px]"
+            style={{
+              width: `${spineWidth}px`,
+              borderColor: stock.subtleRuleHex,
+              backgroundColor: stock.bgHex,
+            }}
+          >
+            <div
+              className="h-full w-full transition-colors"
+              style={{ backgroundColor: effectiveBarColor, minHeight: "12px" }}
+            />
+            <div className="my-auto py-4 text-center [writing-mode:vertical-rl] tracking-widest font-semibold truncate opacity-85">
+              {card.title.trim() || "CD Album"} — {formatBackArtistDisplay(card.personnel)}
+            </div>
+            <div className="text-center font-mono text-[8px] opacity-60">
+              {card.catalogNumber.trim() || "CAT-CD"}
+            </div>
+          </div>
+        )}
+
+        {(isCdUnfolded || isCdFront) && (
+          <div className="flex flex-1 flex-col p-4">
+            <div
+              className="h-2 w-full transition-colors mb-2"
+              style={{ backgroundColor: effectiveBarColor }}
+            />
+            <div className="text-right text-[11px] font-bold tracking-tight opacity-70">
+              {card.genre.trim() || "CD / Mini Album"}
+            </div>
+            <div className="relative aspect-square w-full my-auto overflow-hidden bg-[#ECE8DF]" style={{ boxShadow: shadowSpec.cssBoxShadow }}>
+              {imgSrc ? (
+                <img src={imgSrc} alt="CD cover" className="h-full w-full object-cover" />
+              ) : (
+                <div className="flex h-full w-full items-center justify-center text-xs opacity-50">CD Cover</div>
+              )}
+            </div>
+            <div className="mt-2 text-center">
+              <div className="truncate text-[14px] font-bold">{card.title.trim() || "Album Title"}</div>
+              <div className="truncate text-[11px] opacity-75">{formatBackArtistDisplay(card.personnel)}</div>
+            </div>
+          </div>
+        )}
+
+        {(isCdUnfolded || isCdBack) && (
+          <div className="flex flex-1 flex-col border-l border-dashed p-4" style={{ borderColor: stock.subtleRuleHex }}>
+            <div
+              className="h-2 w-full transition-colors mb-2"
+              style={{ backgroundColor: effectiveBarColor }}
+            />
+            <div className="text-[10px] font-bold tracking-wider mb-2">曲目与信息 (Tracklist)</div>
+            <div className="space-y-1 overflow-y-auto text-[8.5px] leading-tight tabular-nums flex-1">
+              {tracks.length > 0 ? (
+                tracks.map((t, i) => <div key={i} className="truncate">{t}</div>)
+              ) : (
+                <div className="opacity-50">暂无曲目</div>
+              )}
+            </div>
+            {card.editionInfo.trim() && (
+              <div className="mt-2 text-[8px] opacity-75 border-t pt-1" style={{ borderColor: stock.subtleRuleHex }}>
+                {card.editionInfo}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const isCd = card.cardFormat === "cd";
+
   const innerCard = (
     <div
       className={`relative print-card-frame select-none [&_*]:select-none ${
         !printMode ? className : ""
       }`}
-      style={cardStyle}
+      style={isCd ? undefined : cardStyle}
     >
-      {/* Optional physical print crop marks (outside overflow-hidden so they stay visible) */}
       {card.showCropMarks && (
         <div className="pointer-events-none absolute -inset-2.5 z-10">
           <span className="absolute top-0 left-2.5 h-2.5 w-px bg-neutral-500" />
@@ -663,16 +676,22 @@ export const VinylCard: React.FC<VinylCardProps> = ({
       )}
 
       <div className="h-full w-full overflow-hidden">
-        {viewMode === "back" && renderBackSquareInner()}
-        {viewMode === "front" && renderFrontBodyInner()}
+        {isCd ? (
+          renderCdCard()
+        ) : (
+          <>
+            {viewMode === "back" && renderBackSquareInner()}
+            {viewMode === "front" && renderFrontBodyInner()}
 
-        {viewMode === "unfolded" && (
-          <div className="relative flex h-full flex-col">
-            {showFlap && (
-              <div className="rotate-180">{renderBackSquareInner()}</div>
+            {viewMode === "unfolded" && (
+              <div className="relative flex h-full flex-col">
+                {showFlap && (
+                  <div className="rotate-180">{renderBackSquareInner()}</div>
+                )}
+                {renderFrontBodyInner()}
+              </div>
             )}
-            {renderFrontBodyInner()}
-          </div>
+          </>
         )}
       </div>
     </div>

@@ -88,6 +88,8 @@ function normalizeCard(c: VinylCardData): VinylCardData {
 
   return {
     ...c,
+    cardFormat: c.cardFormat ?? "lp",
+    cdSpineThickness: c.cdSpineThickness ?? 10,
     customBarColor: c.customBarColor ?? "",
     originalRegion: c.originalRegion ?? "JP",
     purchaseChannel: c.purchaseChannel ?? "",
@@ -253,11 +255,11 @@ export default function App() {
     setSavedCardsState(updater);
   };
 
-  // Fixed preview fit scaling (editor preview ALWAYS shows Front + Flipped Back square side-by-side)
+  // Fixed preview fit scaling
   const previewStageRef = useRef<HTMLDivElement | null>(null);
   const [previewScale, setPreviewScale] = useState<number>(0.68);
 
-  // Detail Zoom Modal with Gaussian-blurred background, stepless wheel zoom & drag pan
+  // Detail Zoom Modal
   const zoomOverlayRef = useRef<HTMLDivElement | null>(null);
   const [zoomOpen, setZoomOpen] = useState(false);
   const [zoomMode, setZoomMode] = useState<"2d" | "3d">("2d");
@@ -300,8 +302,11 @@ export default function App() {
   }, [displayCoverUrl]);
 
   const ambientColor = (card.customBarColor ?? "").trim() || coverDomColor;
+  const isCdCard = card.cardFormat === "cd";
   const previewGapPx = 28;
-  const totalStageWidthPx = sizeSpec.widthPxPreview * 2 + previewGapPx;
+  const totalStageWidthPx = isCdCard
+    ? sizeSpec.widthPxPreview
+    : sizeSpec.widthPxPreview * 2 + previewGapPx;
   const totalStageHeightPx = sizeSpec.frontHeightPxPreview + 32;
 
   const widthCm = (sizeSpec.widthMm / 10).toFixed(1);
@@ -309,7 +314,6 @@ export default function App() {
   const backHeightCm = (sizeSpec.backHeightMm / 10).toFixed(1);
   const fullUnfoldedMm = sizeSpec.backHeightMm + sizeSpec.frontHeightMm;
   const fullUnfoldedCm = (fullUnfoldedMm / 10).toFixed(1);
-  const fullA4VerticalWhitespaceCm = ((297 - fullUnfoldedMm) / 10).toFixed(1);
 
   const activeSheetHeightMm = includePurchaseInfo
     ? sizeSpec.backHeightMm + sizeSpec.frontHeightMm
@@ -448,9 +452,7 @@ export default function App() {
   const clearNotice = () => {
     if (noticeTimerRef.current !== null) {
       window.clearTimeout(noticeTimerRef.current);
-      noticeTimerRef.current = null;
     }
-    setNotice(null);
   };
 
   const showNotice = (
@@ -458,14 +460,12 @@ export default function App() {
     message: string,
     coverUrl?: string
   ) => {
-    if (noticeTimerRef.current !== null) {
-      window.clearTimeout(noticeTimerRef.current);
-    }
+    clearNotice();
     setNotice({ type, message, coverUrl });
     noticeTimerRef.current = window.setTimeout(() => {
       setNotice(null);
       noticeTimerRef.current = null;
-    }, 3000);
+    }, 3200);
   };
 
   const handleResolveUrl = async (url: string) => {
@@ -475,37 +475,25 @@ export default function App() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ url }),
     });
-
     const data = (await resp.json()) as ResolvedLinkPayload & { error?: string };
     if (!resp.ok) {
       throw new Error(data.error || "链接解析失败");
     }
 
-    if (data.source === "image" && data.coverUrl) {
-      setCard((prev) => ({
-        ...prev,
-        coverUrl: data.coverUrl!,
-        updatedAt: Date.now(),
-      }));
-      showNotice("success", "已载入图片链接作为专辑封面");
-      return;
-    }
-
     setCard((prev) => ({
       ...prev,
-      id: `card-${Date.now()}`,
-      genre: data.genre || prev.genre || "Music / Album",
       title: data.title || prev.title,
+      genre: data.genre || prev.genre,
       coverUrl: data.coverUrl || prev.coverUrl,
+      originalLabel: data.originalLabel || prev.originalLabel,
+      originalYear: data.originalYear || prev.originalYear,
+      originalRegion: data.originalRegion || prev.originalRegion,
+      reissueLabel: data.reissueLabel || prev.reissueLabel,
+      reissueYear: data.reissueYear || prev.reissueYear,
+      reissueRegion: data.reissueRegion || prev.reissueRegion,
+      catalogNumber: data.catalogNumber || prev.catalogNumber,
       customBarColor: "",
       personnel: data.personnel || data.artist || "",
-      originalLabel: data.originalLabel || "",
-      originalYear: data.originalYear || "",
-      originalRegion: data.originalRegion || "JP",
-      reissueLabel: data.reissueLabel || "",
-      reissueYear: data.reissueYear || "",
-      reissueRegion: data.reissueRegion || "",
-      catalogNumber: data.catalogNumber || "",
       purchaseChannel: "",
       purchaseDate: "",
       purchasePrice: "",
@@ -720,9 +708,9 @@ export default function App() {
 
   const handleLoadPreset = (preset: "adventure" | "blank") => {
     if (preset === "adventure") {
-      setCard({ ...ADVENTURE_PRESET });
+      setCard({ ...ADVENTURE_PRESET, cardFormat: isCdCard ? "cd" : "lp" });
     } else {
-      setCard({ ...BLANK_CARD, id: `custom-${Date.now()}` });
+      setCard({ ...BLANK_CARD, id: `custom-${Date.now()}`, cardFormat: isCdCard ? "cd" : "lp" });
     }
     setActiveTab("edit");
   };
@@ -742,12 +730,19 @@ export default function App() {
     setPrintOpen(true);
   };
 
-  const printTopMarginMm = Math.max(12, (297 - activeSheetHeightMm) / 2);
+  const handleSwitchFormat = (format: "lp" | "cd") => {
+    if (card.cardFormat === format) return;
+    setCard((prev) => ({
+      ...prev,
+      cardFormat: format,
+      id: prev.id.startsWith("preset-") ? `custom-${Date.now()}` : prev.id,
+      updatedAt: Date.now(),
+    }));
+  };
 
   return (
     <div className="am-canvas-bg relative min-h-screen text-[#1D1D1F] dark:text-[#F5F5F7] lg:h-screen lg:overflow-hidden">
       <CustomCursor />
-      {/* Top-Center 3-Second Auto-Dismiss Floating Toast */}
       <AnimatePresence>
         {notice && (
           <motion.div
@@ -779,7 +774,6 @@ export default function App() {
         )}
       </AnimatePresence>
 
-      {/* Dynamic Cover-Tinted Gaussian Blur Backdrop */}
       <div className="no-print pointer-events-none fixed inset-0 z-0 overflow-hidden">
         {displayCoverUrl && (
           <img
@@ -799,9 +793,7 @@ export default function App() {
         />
       </div>
 
-      {/* Studio UI (hidden when printing) */}
       <div className="no-print relative z-10 flex min-h-screen flex-col lg:h-full lg:flex-row">
-        {/* Hidden Archive Import Input */}
         <input
           ref={archiveFileInputRef}
           type="file"
@@ -816,7 +808,6 @@ export default function App() {
           }}
         />
 
-        {/* Mobile / Tablet Compact Frosted Top Header */}
         <header className="am-glass-sidebar sticky top-0 z-30 shrink-0 border-b px-4 py-3 lg:hidden">
           <div className="flex items-center justify-between gap-3">
             <button
@@ -865,6 +856,33 @@ export default function App() {
             </div>
           </div>
 
+          <div className="mt-2.5 rounded-xl bg-black/[0.05] p-1 dark:bg-white/[0.08]">
+            <div className="grid grid-cols-2 gap-1">
+              <button
+                type="button"
+                onClick={() => handleSwitchFormat("lp")}
+                className={`rounded-lg py-1 text-xs font-semibold transition-all ${
+                  !isCdCard
+                    ? "bg-white text-black shadow-xs dark:bg-white/20 dark:text-white"
+                    : "text-[#6E6E73] dark:text-[#98989D]"
+                }`}
+              >
+                黑胶 LP
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSwitchFormat("cd")}
+                className={`rounded-lg py-1 text-xs font-semibold transition-all ${
+                  isCdCard
+                    ? "bg-white text-black shadow-xs dark:bg-white/20 dark:text-white"
+                    : "text-[#6E6E73] dark:text-[#98989D]"
+                }`}
+              >
+                CD 迷你
+              </button>
+            </div>
+          </div>
+
           <div className="no-scrollbar mt-2.5 flex items-center gap-1.5 overflow-x-auto rounded-full bg-black/[0.05] dark:bg-white/[0.08] p-1">
             {(
               [
@@ -889,7 +907,6 @@ export default function App() {
           </div>
         </header>
 
-        {/* Desktop Apple Music Left Frosted Sidebar */}
         <aside className="am-glass-sidebar hidden w-[216px] shrink-0 flex-col justify-between border-r px-3.5 py-5 lg:flex">
           <div className="space-y-6">
             <button
@@ -905,6 +922,33 @@ export default function App() {
               />
               <span>VinylCard</span>
             </button>
+
+            <div className="rounded-xl bg-black/[0.05] p-1 dark:bg-white/[0.08]">
+              <div className="grid grid-cols-2 gap-1">
+                <button
+                  type="button"
+                  onClick={() => handleSwitchFormat("lp")}
+                  className={`rounded-lg py-1.5 text-xs font-semibold transition-all ${
+                    !isCdCard
+                      ? "bg-white text-black shadow-xs dark:bg-white/20 dark:text-white"
+                      : "text-[#6E6E73] hover:text-[#1D1D1F] dark:text-[#98989D] dark:hover:text-white"
+                  }`}
+                >
+                  黑胶 LP
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSwitchFormat("cd")}
+                  className={`rounded-lg py-1.5 text-xs font-semibold transition-all ${
+                    isCdCard
+                      ? "bg-white text-black shadow-xs dark:bg-white/20 dark:text-white"
+                      : "text-[#6E6E73] hover:text-[#1D1D1F] dark:text-[#98989D] dark:hover:text-white"
+                  }`}
+                >
+                  CD 迷你
+                </button>
+              </div>
+            </div>
 
             <nav className="space-y-1">
               <button
@@ -953,53 +997,33 @@ export default function App() {
             </nav>
           </div>
 
-          {/* Bottom Sidebar Archive Actions & Contrast Capsule */}
           <div className="space-y-1.5 border-t border-black/[0.07] pt-3.5 dark:border-white/[0.08]">
             <button
               type="button"
               title="导入由本工具导出的卡片档案文件进行编辑"
               onClick={() => archiveFileInputRef.current?.click()}
-              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-[#3A3A3C] transition-colors hover:bg-black/[0.045] hover:text-[#1D1D1F] dark:text-[#D1D1D6] dark:hover:bg-white/[0.06] dark:hover:text-[#F5F5F7] whitespace-nowrap"
+              className="am-glass-btn flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] font-medium whitespace-nowrap"
             >
-              <Upload className="h-3.5 w-3.5 shrink-0 text-[#6E6E73] dark:text-[#98989D]" />
+              <Upload className="h-4 w-4 shrink-0 text-[#6E6E73] dark:text-[#98989D]" />
               <span>导入档案文件</span>
             </button>
             <button
               type="button"
-              title="将当前卡片的文字信息与封面导出为可重新编辑的档案文件"
-              onClick={() => void handleExportSingleCardArchive(card)}
-              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-[#3A3A3C] transition-colors hover:bg-black/[0.045] hover:text-[#1D1D1F] dark:text-[#D1D1D6] dark:hover:bg-white/[0.06] dark:hover:text-[#F5F5F7] whitespace-nowrap"
-            >
-              <Download className="h-3.5 w-3.5 shrink-0 text-[#6E6E73] dark:text-[#98989D]" />
-              <span>导出当前档案</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleLoadPreset("blank")}
-              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-[#3A3A3C] transition-colors hover:bg-black/[0.045] hover:text-[#1D1D1F] dark:text-[#D1D1D6] dark:hover:bg-white/[0.06] dark:hover:text-[#F5F5F7] whitespace-nowrap"
-            >
-              <FilePlus2 className="h-3.5 w-3.5 shrink-0 text-[#6E6E73] dark:text-[#98989D]" />
-              <span>新建空白卡片</span>
-            </button>
-
-            <button
-              type="button"
+              disabled={savedCards.length === 0}
               onClick={handleSaveToArchive}
-              className="am-glass-btn-contrast mt-2 flex w-full items-center justify-center gap-1.5 rounded-full px-4 py-2.5 text-[13px] font-semibold whitespace-nowrap"
+              className="am-glass-btn-contrast flex w-full items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-[13px] font-semibold disabled:opacity-45 whitespace-nowrap shadow-xs"
             >
               {savedJustNow ? (
-                <Check className="h-3.5 w-3.5" />
+                <Check className="h-4 w-4 shrink-0" />
               ) : (
-                <BookmarkPlus className="h-3.5 w-3.5" />
+                <BookmarkPlus className="h-4 w-4 shrink-0" />
               )}
               <span>{savedJustNow ? "已保存至档案库" : "保存至档案库"}</span>
             </button>
           </div>
         </aside>
 
-        {/* Main Studio Split Workbench: Frosted Editor Column + Ambient Preview Stage */}
         <main className="flex w-full flex-1 flex-col lg:min-h-0 lg:flex-row lg:overflow-hidden">
-          {/* Middle Column: Independently scrollable translucent frosted settings & editing panel */}
           <section className="am-editor-pane no-scrollbar w-full border-b border-black/[0.07] px-6 py-6 dark:border-white/[0.08] lg:h-full lg:w-[500px] lg:shrink-0 lg:overflow-y-auto lg:border-r lg:border-b-0 xl:w-[540px]">
             {activeTab === "edit" && (
               <CardEditorPanel
@@ -1028,9 +1052,10 @@ export default function App() {
                 savedCards={savedCards}
                 activeCardId={card.id}
                 onLoadCard={(loaded) => {
-                  setCard(normalizeCard({ ...loaded }));
+                  const norm = normalizeCard({ ...loaded });
+                  setCard(norm);
                   setActiveTab("edit");
-                  showNotice("info", `已载入《${loaded.title}》`);
+                  showNotice("info", `已载入《${norm.title}》`);
                 }}
                 onDeleteCard={(id) =>
                   setSavedCards((prev) => prev.filter((c) => c.id !== id))
@@ -1043,12 +1068,10 @@ export default function App() {
             )}
           </section>
 
-          {/* Right Column: Ambient Preview Stage */}
           <section
             onClick={() => setSelectedModule(null)}
             className="relative flex flex-1 flex-col lg:h-full lg:overflow-hidden"
           >
-            {/* Subtle album-tinted radial glow so frosted glass visibly refracts */}
             <div
               className="pointer-events-none absolute inset-0 opacity-45 transition-all duration-500"
               style={{
@@ -1056,13 +1079,12 @@ export default function App() {
               }}
             />
 
-            {/* Preview Stage Top Bar: Selected Module Font Selector + Flat Action Buttons */}
             <div className="relative z-10 flex shrink-0 items-center justify-between gap-3 px-6 pt-4">
               <div
                 className="flex min-w-0 items-center gap-2"
                 onClick={(e) => e.stopPropagation()}
               >
-                {selectedModule && (
+                {selectedModule && !isCdCard && (
                   <div className="flex items-center gap-2">
                     <span className="text-xs font-medium text-[#3A3A3C] whitespace-nowrap dark:text-[#D1D1D6]">
                       已选「{CARD_TEXT_MODULE_LABELS[selectedModule]}」
@@ -1118,7 +1140,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* Fixed Auto-Fit Side-by-Side Post-Fold Preview Stage */}
             <div
               ref={previewStageRef}
               className="relative z-10 flex flex-1 items-center justify-center overflow-hidden px-6 py-5"
@@ -1131,63 +1152,27 @@ export default function App() {
                 }}
               >
                 <div
-                  className="flex items-start"
+                  className="flex flex-col items-center"
                   style={{
                     width: `${totalStageWidthPx}px`,
                     height: `${totalStageHeightPx}px`,
-                    gap: `${previewGapPx}px`,
                     transform: `scale(${previewScale})`,
                     transformOrigin: "top left",
                   }}
                 >
-                  {/* Front Face */}
-                  <div className="flex shrink-0 flex-col">
-                    <div className="mb-2 flex items-center justify-between font-mono text-[12.5px] font-medium text-[#6E6E73] tabular-nums dark:text-[#98989D]">
-                      <span>卡片正面</span>
-                      <span>
-                        {widthCm} × {frontHeightCm} cm
-                      </span>
-                    </div>
-                    <div
-                      onClick={(e) => e.stopPropagation()}
-                      className="shadow-[0_20px_48px_rgba(0,0,0,0.14)] ring-1 ring-black/[0.06] dark:shadow-[0_24px_60px_rgba(0,0,0,0.48)] dark:ring-white/[0.08]"
-                    >
-                      <VinylCard
-                        card={card}
-                        viewMode="front"
-                        selectedModule={selectedModule}
-                        onSelectModule={(mod) => setSelectedModule(mod)}
-                      />
-                    </div>
+                  <div className="mb-2 flex w-full items-center justify-between font-mono text-[12.5px] font-medium text-[#6E6E73] tabular-nums dark:text-[#98989D]">
+                    <span>{isCdCard ? "CD 3折叠迷你卡片预览" : "卡片档案预览"}</span>
+                    <span>
+                      {widthCm} × {fullUnfoldedCm} cm
+                    </span>
                   </div>
-
-                  {/* Separated Flipped Back Face (Always visible in editor preview) */}
-                  <div className="flex shrink-0 flex-col">
-                    <div className="mb-2 flex items-center justify-between font-mono text-[12.5px] font-medium text-[#6E6E73] tabular-nums dark:text-[#98989D]">
-                      <span>背面折页（对折后效果）</span>
-                      <span>
-                        {widthCm} × {backHeightCm} cm
-                      </span>
-                    </div>
-                    <div
-                      onClick={(e) => e.stopPropagation()}
-                      className="shadow-[0_20px_48px_rgba(0,0,0,0.14)] ring-1 ring-black/[0.06] dark:shadow-[0_24px_60px_rgba(0,0,0,0.48)] dark:ring-white/[0.08]"
-                    >
-                      <VinylCard
-                        card={card}
-                        viewMode="back"
-                        selectedModule={selectedModule}
-                        onSelectModule={(mod) => setSelectedModule(mod)}
-                      />
-                    </div>
-                    <div className="mt-4 border-t border-black/[0.09] pt-2.5 text-[12px] leading-relaxed text-[#6E6E73] tabular-nums dark:border-white/[0.1] dark:text-[#98989D]">
-                      <div>
-                        A4 一体打印尺寸：{widthCm} × {fullUnfoldedCm} cm
-                      </div>
-                      <div className="mt-0.5 opacity-80">
-                        A4 纸总高 29.7 cm，上下合计预留 {fullA4VerticalWhitespaceCm} cm 裁切余白
-                      </div>
-                    </div>
+                  <div className="overflow-hidden">
+                    <VinylCard
+                      card={card}
+                      viewMode="unfolded"
+                      selectedModule={selectedModule}
+                      onSelectModule={setSelectedModule}
+                    />
                   </div>
                 </div>
               </div>
@@ -1196,141 +1181,95 @@ export default function App() {
         </main>
       </div>
 
-      {/* Zoom & 3D Physical Folded Model Lightbox */}
       <AnimatePresence>
         {zoomOpen && (
           <motion.div
-            ref={zoomOverlayRef}
-            key="zoom-lightbox"
+            key="zoom-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="唱片卡片放大查看"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-            className={`no-print fixed inset-0 z-50 flex items-center justify-center overflow-hidden select-none ${
-              zoomMode === "3d"
-                ? "bg-[#F2F2F7] dark:bg-[#18181A]"
-                : isDraggingZoom
-                  ? "cursor-grabbing"
-                  : "cursor-grab"
-            }`}
-            role="dialog"
-            aria-modal="true"
-            aria-label="卡片细节放大与 3D 实体预览"
-            onDragStart={(e) => e.preventDefault()}
-            onPointerDown={(e) => {
-              if (zoomMode !== "2d" || e.button !== 0) return;
-              const target = e.target as HTMLElement;
-              if (target.closest("[data-zoom-toolbar]")) return;
-              zoomDragRef.current = {
-                active: true,
-                startX: e.clientX,
-                startY: e.clientY,
-                originX: panOffset.x,
-                originY: panOffset.y,
-                moved: false,
-                startedOnCard: Boolean(target.closest("[data-zoom-card]")),
-              };
-              setIsDraggingZoom(true);
-            }}
+            transition={{ duration: 0.2 }}
+            className="no-print fixed inset-0 z-50 flex flex-col bg-black/60 backdrop-blur-xl select-none"
           >
-            {/* Full-screen Frosted Glass Blur in 2D mode */}
-            {zoomMode === "2d" && (
-              <div className="pointer-events-none absolute inset-0 bg-[#F5F5F7]/50 backdrop-blur-2xl dark:bg-[#1C1C1E]/58" />
-            )}
-
-            {/* Top-right single × Close Button */}
-            <button
-              type="button"
-              data-zoom-toolbar
-              aria-label="关闭放大查看"
-              onClick={() => setZoomOpen(false)}
-              className="am-glass-btn absolute top-5 right-5 z-40 flex h-9 w-9 items-center justify-center rounded-full text-[#1D1D1F] dark:text-[#F5F5F7]"
-            >
-              <X className="h-4 w-4" />
-            </button>
-
-            {/* Floating Frosted Control Capsule Dock for 2D mode */}
-            {zoomMode === "2d" && (
-              <div
-                data-zoom-toolbar
-                className="am-glass-capsule absolute bottom-6 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2.5 rounded-full px-3 py-2"
-              >
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setZoomMode("2d")}
-                    className="am-glass-btn-contrast rounded-full px-3.5 py-1 text-xs font-semibold whitespace-nowrap"
-                  >
-                    平面高清
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setZoomMode("3d")}
-                    className="am-glass-btn rounded-full px-3.5 py-1 text-xs font-medium whitespace-nowrap"
-                  >
-                    3D 实体
-                  </button>
-                </div>
-
-                <div className="hidden h-4 w-px bg-black/[0.1] dark:bg-white/[0.12] sm:block" />
-
-                <span className="hidden font-mono text-[11px] text-[#6E6E73] whitespace-nowrap dark:text-[#AEAEB2] sm:inline">
-                  滚轮缩放 · 拖拽平移
+            <div className="flex shrink-0 items-center justify-between px-6 py-4">
+              <div className="flex items-center gap-3">
+                <span className="text-sm font-semibold text-white/90">
+                  {card.title} — {formatBackArtistDisplay(card.personnel)}
+                </span>
+                <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-xs font-medium text-white/70">
+                  {isCdCard ? "CD 3段式折叠" : "黑胶典藏卡片"}
                 </span>
               </div>
-            )}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setZoomMode(zoomMode === "2d" ? "3d" : "2d")}
+                  className="rounded-full bg-white/15 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-white/25"
+                >
+                  {zoomMode === "2d" ? "切换 3D 立体视窗" : "切换 2D 展开视窗"}
+                </button>
+                <button
+                  type="button"
+                  aria-label="关闭放大视图"
+                  onClick={() => setZoomOpen(false)}
+                  className="rounded-full bg-white/15 p-2 text-white transition-colors hover:bg-white/25"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
 
-            {zoomMode === "2d" ? (
-              <motion.div
-                key="zoom-2d-stage"
-                initial={{ opacity: 0, scale: 0.92 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.92 }}
-                transition={{ duration: 0.26, ease: [0.16, 1, 0.3, 1] }}
-                className="relative z-10 flex items-center justify-center"
-              >
+            <div
+              ref={zoomOverlayRef}
+              onPointerDown={(e) => {
+                if (zoomMode !== "2d") return;
+                const target = e.target as HTMLElement;
+                const isCard = target.closest(".print-card-frame");
+                zoomDragRef.current = {
+                  active: true,
+                  startX: e.clientX,
+                  startY: e.clientY,
+                  originX: panOffset.x,
+                  originY: panOffset.y,
+                  moved: false,
+                  startedOnCard: Boolean(isCard),
+                };
+                setIsDraggingZoom(true);
+              }}
+              className={`relative flex flex-1 items-center justify-center overflow-hidden p-6 ${
+                isDraggingZoom ? "cursor-grabbing" : "cursor-grab"
+              }`}
+            >
+              {zoomMode === "2d" ? (
                 <div
-                  data-zoom-card
-                  className="flex shrink-0 items-start gap-8"
+                  className="flex items-center justify-center transition-transform duration-75"
                   style={{
-                    transform: `translate3d(${panOffset.x}px, ${panOffset.y}px, 0) scale(${zoomScale})`,
-                    transformOrigin: "center center",
-                    transition: isDraggingZoom
-                      ? "none"
-                      : "transform 90ms cubic-bezier(0.16, 1, 0.3, 1)",
+                    transform: `translate(${panOffset.x}px, ${panOffset.y}px) scale(${zoomScale})`,
                   }}
                 >
-                  <div className="shadow-[0_24px_64px_rgba(0,0,0,0.22)] ring-1 ring-black/10 dark:shadow-[0_28px_72px_rgba(0,0,0,0.55)]">
-                    <VinylCard card={card} viewMode="front" disableSelectionAndDrag />
-                  </div>
-                  <div className="shadow-[0_24px_64px_rgba(0,0,0,0.22)] ring-1 ring-black/10 dark:shadow-[0_28px_72px_rgba(0,0,0,0.55)]">
-                    <VinylCard card={card} viewMode="back" disableSelectionAndDrag />
+                  <div className="overflow-hidden">
+                    <VinylCard card={card} viewMode="unfolded" />
                   </div>
                 </div>
-              </motion.div>
-            ) : (
-              <motion.div
-                key="zoom-3d-stage"
-                initial={{ opacity: 0, scale: 0.97 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.97 }}
-                transition={{ duration: 0.26, ease: [0.16, 1, 0.3, 1] }}
-                className="relative z-10 h-full w-full"
-              >
-                <VinylCard3DViewer
-                  card={card}
-                  zoomMode={zoomMode}
-                  onZoomModeChange={setZoomMode}
-                  onClose={() => setZoomOpen(false)}
-                  isDarkMode={isDarkMode}
-                />
-              </motion.div>
-            )}
+              ) : (
+                <div className="h-full w-full">
+                  <VinylCard3DViewer
+                    card={card}
+                    zoomMode={zoomMode}
+                    onZoomModeChange={setZoomMode}
+                    onClose={() => setZoomMode("2d")}
+                    isDarkMode={isDarkMode}
+                  />
+                </div>
+              )}
+            </div>
           </motion.div>
         )}
       </AnimatePresence>
 
-      {/* Unified A4 Layout & Export Modal */}
       <PrintSheetModal
         open={printOpen}
         onClose={() => setPrintOpen(false)}
@@ -1339,11 +1278,13 @@ export default function App() {
         isTwoUp={isTwoUp}
         onIsTwoUpChange={setIsTwoUp}
         slotIds={slotIds}
-        onAssignSlotCard={(slotIndex, cardId) =>
-          setSlotIds((prev) =>
-            slotIndex === 0 ? [cardId, prev[1]] : [prev[0], cardId]
-          )
-        }
+        onAssignSlotCard={(idx, id) => {
+          setSlotIds((prev) => {
+            const next: [string, string] = [...prev];
+            next[idx] = id;
+            return next;
+          });
+        }}
         onSwapSlots={() => setSlotIds((prev) => [prev[1], prev[0]])}
         onDuplicateCurrentToBoth={() => setSlotIds([card.id, card.id])}
         includePurchaseInfo={includePurchaseInfo}
@@ -1353,28 +1294,6 @@ export default function App() {
         onExportPng={handleExportPng}
         onExportPdf={handleExportPdf}
       />
-
-      {/* Print-Only Exact A4 Sheet Root (210 × 297 mm, unified foldable card(s) with cutting margins) */}
-      <div
-        className="print-only-root hidden"
-        style={{ paddingTop: `${printTopMarginMm}mm` }}
-      >
-
-        <div
-          className="mx-auto flex w-fit items-start justify-center"
-          style={{ gap: isTwoUp ? "14mm" : "0mm" }}
-        >
-          {activeSheetCards.map((slotCard, idx) => (
-            <VinylCard
-              key={`print-${idx}-${slotCard.id}`}
-              card={slotCard}
-              viewMode="unfolded"
-              forcePurchaseFlap={includePurchaseInfo}
-              printMode
-            />
-          ))}
-        </div>
-      </div>
     </div>
   );
 }
