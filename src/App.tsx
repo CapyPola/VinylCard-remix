@@ -55,6 +55,7 @@ import {
   buildSingleCardArchiveBlob,
   parseImportedArchiveJson,
 } from "./utils/cardArchiveFile";
+import { CustomCursor } from "./components/CustomCursor";
 
 type StudioTab = "edit" | "cover" | "archive";
 
@@ -745,6 +746,7 @@ export default function App() {
 
   return (
     <div className="am-canvas-bg relative min-h-screen text-[#1D1D1F] dark:text-[#F5F5F7] lg:h-screen lg:overflow-hidden">
+      <CustomCursor />
       {/* Top-Center 3-Second Auto-Dismiss Floating Toast */}
       <AnimatePresence>
         {notice && (
@@ -817,14 +819,11 @@ export default function App() {
         {/* Mobile / Tablet Compact Frosted Top Header */}
         <header className="am-glass-sidebar sticky top-0 z-30 shrink-0 border-b px-4 py-3 lg:hidden">
           <div className="flex items-center justify-between gap-3">
-            <a
-              href="#top"
-              onClick={(e) => {
-                e.preventDefault();
-                setActiveTab("edit");
-              }}
+            <button
+              type="button"
+              onClick={() => setActiveTab("edit")}
               style={{ fontFamily: "var(--font-display)" }}
-              className="inline-flex items-center gap-2 text-[19px] font-bold tracking-tight text-[#1D1D1F] dark:text-[#F5F5F7] whitespace-nowrap shrink-0"
+              className="inline-flex cursor-pointer items-center gap-2 text-[19px] font-bold tracking-tight text-[#1D1D1F] dark:text-[#F5F5F7] whitespace-nowrap shrink-0 border-0 bg-transparent p-0 text-left"
             >
               <img
                 src="https://bu.dusays.com/2025/12/28/695147de20c81.jpg"
@@ -832,7 +831,7 @@ export default function App() {
                 className="h-6 w-6 shrink-0 rounded-md object-cover ring-1 ring-black/10 dark:ring-white/15"
               />
               <span>VinylCard</span>
-            </a>
+            </button>
 
             <div className="flex items-center gap-1.5">
               <button
@@ -893,14 +892,11 @@ export default function App() {
         {/* Desktop Apple Music Left Frosted Sidebar */}
         <aside className="am-glass-sidebar hidden w-[216px] shrink-0 flex-col justify-between border-r px-3.5 py-5 lg:flex">
           <div className="space-y-6">
-            <a
-              href="#top"
-              onClick={(e) => {
-                e.preventDefault();
-                setActiveTab("edit");
-              }}
+            <button
+              type="button"
+              onClick={() => setActiveTab("edit")}
               style={{ fontFamily: "var(--font-display)" }}
-              className="flex items-center gap-2 px-2.5 text-[20px] font-bold tracking-tight text-[#1D1D1F] dark:text-[#F5F5F7] whitespace-nowrap"
+              className="flex cursor-pointer items-center gap-2 px-2.5 text-[20px] font-bold tracking-tight text-[#1D1D1F] dark:text-[#F5F5F7] whitespace-nowrap border-0 bg-transparent p-0 text-left"
             >
               <img
                 src="https://bu.dusays.com/2025/12/28/695147de20c81.jpg"
@@ -908,7 +904,7 @@ export default function App() {
                 className="h-7 w-7 shrink-0 rounded-lg object-cover ring-1 ring-black/10 dark:ring-white/15"
               />
               <span>VinylCard</span>
-            </a>
+            </button>
 
             <nav className="space-y-1">
               <button

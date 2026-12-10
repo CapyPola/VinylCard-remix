@@ -336,6 +336,15 @@ html.dark .am-glass-modal {
   font-variant-numeric: tabular-nums;
 }
 
+@media (pointer: fine) {
+  *,
+  *:hover,
+  *:active,
+  *:focus {
+    cursor: none !important;
+  }
+}
+
 /* Hide scrollbars cleanly while keeping full wheel/touch scrolling */
 .no-scrollbar,
 .studio-scroll {
