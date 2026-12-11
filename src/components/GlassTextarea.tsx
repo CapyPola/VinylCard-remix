@@ -54,7 +54,7 @@ export const GlassTextarea: React.FC<GlassTextareaProps> = ({
     if (!el) return;
     const startY = e.clientY;
     const startHeight = el.getBoundingClientRect().height;
-    const minHeight = Math.max(34, rows * 20);
+    const minHeight = Math.max(30, rows * 20);
 
     const onMove = (ev: PointerEvent) => {
       const next = Math.max(minHeight, Math.round(startHeight + (ev.clientY - startY)));
@@ -73,7 +73,7 @@ export const GlassTextarea: React.FC<GlassTextareaProps> = ({
   };
 
   return (
-    <div className={`relative ${wrapperClassName}`}>
+    <div className={`relative ${wrapperClassName || "w-full"}`}>
       <textarea
         ref={textareaRef}
         rows={rows}
@@ -91,16 +91,21 @@ export const GlassTextarea: React.FC<GlassTextareaProps> = ({
         onPointerDown={handleResizePointerDown}
         onDoubleClick={() => setCustomHeight(null)}
         title="拖拽调整文本框高度（双击恢复自适应）"
-        className="absolute right-[3px] bottom-[3px] flex h-3 w-3 cursor-ns-resize items-end justify-end text-black/28 transition-colors hover:text-black/55 dark:text-white/30 dark:hover:text-white/60"
+        className="absolute right-[5px] bottom-[5px] flex h-3.5 w-3.5 cursor-ns-resize items-end justify-end text-black/28 transition-colors hover:text-black/55 dark:text-white/30 dark:hover:text-white/60"
       >
         <svg
-          width="7"
-          height="7"
-          viewBox="0 0 7 7"
-          fill="currentColor"
+          width="10"
+          height="10"
+          viewBox="0 0 10 10"
+          fill="none"
           className="block"
         >
-          <path d="M7 0.8V6.2C7 6.64 6.64 7 6.2 7H0.8L7 0.8Z" />
+          <path
+            d="M 8.5 1.5 A 7 7 0 0 1 1.5 8.5"
+            stroke="currentColor"
+            strokeWidth="1.4"
+            strokeLinecap="round"
+          />
         </svg>
       </div>
     </div>

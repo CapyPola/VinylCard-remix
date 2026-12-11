@@ -94,7 +94,7 @@ export const SavedArchivePanel: React.FC<SavedArchivePanelProps> = ({
             <input
               ref={fileInputRef}
               type="file"
-              accept=".json,.sleevenote.json,application/json"
+              accept=".json,.vinylcard.json,.sleevenote.json,application/json"
               className="hidden"
               onChange={(e) => {
                 const file = e.target.files?.[0];
@@ -129,9 +129,9 @@ export const SavedArchivePanel: React.FC<SavedArchivePanelProps> = ({
           <button
             type="button"
             onClick={() => setFilterCategory("all")}
-            className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
+            className={`rounded-full px-3.5 py-1 text-xs font-semibold transition-colors ${
               filterCategory === "all"
-                ? "bg-[#1D1D1F] text-white dark:bg-white dark:text-black"
+                ? "am-glass-btn-contrast"
                 : "am-glass-btn text-[#6E6E73] dark:text-[#98989D]"
             }`}
           >
@@ -139,25 +139,25 @@ export const SavedArchivePanel: React.FC<SavedArchivePanelProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => setFilterCategory("lp")}
-            className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
-              filterCategory === "lp"
-                ? "bg-[#1D1D1F] text-white dark:bg-white dark:text-black"
+            onClick={() => setFilterCategory("cd")}
+            className={`rounded-full px-3.5 py-1 text-xs font-semibold transition-colors ${
+              filterCategory === "cd"
+                ? "am-glass-btn-contrast"
                 : "am-glass-btn text-[#6E6E73] dark:text-[#98989D]"
             }`}
           >
-            黑胶 LP ({savedCards.filter((c) => (c.cardFormat ?? "lp") === "lp").length})
+            CD ({savedCards.filter((c) => c.cardFormat === "cd").length})
           </button>
           <button
             type="button"
-            onClick={() => setFilterCategory("cd")}
-            className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
-              filterCategory === "cd"
-                ? "bg-[#1D1D1F] text-white dark:bg-white dark:text-black"
+            onClick={() => setFilterCategory("lp")}
+            className={`rounded-full px-3.5 py-1 text-xs font-semibold transition-colors ${
+              filterCategory === "lp"
+                ? "am-glass-btn-contrast"
                 : "am-glass-btn text-[#6E6E73] dark:text-[#98989D]"
             }`}
           >
-            CD 迷你卡 ({savedCards.filter((c) => c.cardFormat === "cd").length})
+            LP ({savedCards.filter((c) => (c.cardFormat ?? "lp") === "lp").length})
           </button>
         </div>
 

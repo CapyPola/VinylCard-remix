@@ -2,25 +2,26 @@ import React, { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
-import { ChevronDown, ChevronUp, RotateCcw } from "lucide-react";
 import {
+  getEffectiveCardDimensions,
   PAPER_STOCK_OPTIONS,
-  PRINT_SIZE_OPTIONS,
   type VinylCardData,
 } from "../types/card";
 import { renderCardFacesToCanvases } from "../utils/cardExporter";
+import type { ZoomCameraPreset } from "./ZoomControlDock";
 
 interface VinylCard3DViewerProps {
   card: VinylCardData;
-  zoomMode: "2d" | "3d";
-  onZoomModeChange: (mode: "2d" | "3d") => void;
-  onClose?: () => void;
+  foldDegrees: number;
+  cameraCommand: { preset: ZoomCameraPreset; seq: number };
   isDarkMode?: boolean;
+  isActive?: boolean;
 }
 
-type CameraPreset = "front-angle" | "front" | "back" | "side-spine";
+type CameraPreset = ZoomCameraPreset;
 
 const _vec3 = new THREE.Vector3();
+const yieldFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
 function detectSoftwareWebGL(): boolean {
   try {
@@ -38,7 +39,7 @@ function detectSoftwareWebGL(): boolean {
 }
 
 function createPaperGrainBumpTexture(): THREE.CanvasTexture {
-  const size = 256;
+  const size = 128;
   const c = document.createElement("canvas");
   c.width = size;
   c.height = size;
@@ -58,13 +59,13 @@ function createPaperGrainBumpTexture(): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(4, 8);
+  tex.repeat.set(8, 16);
   tex.needsUpdate = true;
   return tex;
 }
 
 function createPlainPaperTexture(bgHex: string, subtleRuleHex: string): THREE.CanvasTexture {
-  const size = 256;
+  const size = 128;
   const c = document.createElement("canvas");
   c.width = size;
   c.height = size;
@@ -74,7 +75,7 @@ function createPlainPaperTexture(bgHex: string, subtleRuleHex: string): THREE.Ca
     ctx.fillRect(0, 0, size, size);
     ctx.fillStyle = subtleRuleHex;
     ctx.globalAlpha = 0.08;
-    for (let i = 0; i < 650; i++) {
+    for (let i = 0; i < 240; i++) {
       const x = Math.random() * size;
       const y = Math.random() * size;
       ctx.fillRect(x, y, 1.5, 1.5);
@@ -84,13 +85,13 @@ function createPlainPaperTexture(bgHex: string, subtleRuleHex: string): THREE.Ca
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(3, 6);
+  tex.repeat.set(6, 12);
   tex.needsUpdate = true;
   return tex;
 }
 
 function createContactShadowTexture(): THREE.CanvasTexture {
-  const size = 256;
+  const size = 128;
   const c = document.createElement("canvas");
   c.width = size;
   c.height = size;
@@ -118,23 +119,29 @@ function createContactShadowTexture(): THREE.CanvasTexture {
 
 export const VinylCard3DViewer: React.FC<VinylCard3DViewerProps> = ({
   card,
-  zoomMode,
-  onZoomModeChange,
-  onClose,
+  foldDegrees,
+  cameraCommand,
   isDarkMode = false,
+  isActive = true,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
-  const [foldDegrees, setFoldDegrees] = useState<number>(178);
-  const [activePreset, setActivePreset] = useState<CameraPreset>("front-angle");
-  const [dockCollapsed, setDockCollapsed] = useState(false);
   const [loadingTextures, setLoadingTextures] = useState(true);
 
-  const targetFoldRef = useRef<number>(178);
+  const isActiveRef = useRef<boolean>(isActive);
+  isActiveRef.current = isActive;
+  const latestCardRef = useRef<VinylCardData>(card);
+  latestCardRef.current = card;
+  const lastBuiltCardRef = useRef<VinylCardData | null>(null);
+
+  const targetFoldRef = useRef<number>(foldDegrees);
   const targetCameraPosRef = useRef<THREE.Vector3 | null>(new THREE.Vector3(1.15, 0.18, 2.35));
   const targetLookAtRef = useRef<THREE.Vector3 | null>(new THREE.Vector3(0, 0, 0));
   const requestRenderRef = useRef<(() => void) | null>(null);
+  const handleResizeRef = useRef<(() => void) | null>(null);
   const rebuildModelRef = useRef<((nextCard: VinylCardData) => Promise<void>) | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
+  const dimsRef = useRef(getEffectiveCardDimensions(card));
+  dimsRef.current = getEffectiveCardDimensions(card);
 
   useEffect(() => {
     targetFoldRef.current = foldDegrees;
@@ -142,33 +149,56 @@ export const VinylCard3DViewer: React.FC<VinylCard3DViewerProps> = ({
   }, [foldDegrees]);
 
   useEffect(() => {
-    const scene = sceneRef.current;
-    if (!scene) return;
-    const bgHex = isDarkMode ? "#18181A" : "#F2F2F7";
-    scene.background = new THREE.Color(bgHex);
-    scene.fog = new THREE.Fog(bgHex, 7, 16);
-    requestRenderRef.current?.();
-  }, [isDarkMode]);
+    if (isActive) {
+      handleResizeRef.current?.();
+      requestRenderRef.current?.();
+      if (rebuildModelRef.current && lastBuiltCardRef.current !== latestCardRef.current) {
+        void rebuildModelRef.current(latestCardRef.current);
+      }
+    }
+  }, [isActive]);
 
-  const applyCameraPreset = (preset: CameraPreset) => {
-    setActivePreset(preset);
-    const isUnfolded = targetFoldRef.current < 85;
-    const centerY = isUnfolded ? 0.32 : 0;
-    const dist = isUnfolded ? 3.2 : 2.55;
+  const applyCameraPreset = (preset: CameraPreset, foldDegOverride?: number) => {
+    const dims = dimsRef.current;
+    const scaleRatio = dims.isCd ? dims.frontHeightMm / 188 : 1;
+    const isUnfolded = (foldDegOverride ?? targetFoldRef.current) < 85;
+    const centerY = (isUnfolded ? 0.32 : 0) * scaleRatio;
+    const dist = (isUnfolded ? 3.2 : 2.55) * scaleRatio;
+    const spineZOffset = dims.isTrifold ? -(dims.spineHeightMm * 0.01) / 2 : 0;
 
     if (preset === "front-angle") {
-      targetCameraPosRef.current = new THREE.Vector3(1.12, centerY + 0.18, dist * 0.92);
-      targetLookAtRef.current = new THREE.Vector3(0, centerY, 0);
+      targetCameraPosRef.current = new THREE.Vector3(
+        1.12 * scaleRatio,
+        centerY + 0.18 * scaleRatio,
+        dist * 0.92
+      );
+      targetLookAtRef.current = new THREE.Vector3(0, centerY, spineZOffset);
     } else if (preset === "front") {
       targetCameraPosRef.current = new THREE.Vector3(0, centerY, dist);
       targetLookAtRef.current = new THREE.Vector3(0, centerY, 0);
     } else if (preset === "back") {
-      targetCameraPosRef.current = new THREE.Vector3(0, isUnfolded ? centerY : 0.38, -dist * 0.92);
-      targetLookAtRef.current = new THREE.Vector3(0, isUnfolded ? centerY : 0.36, 0);
+      targetCameraPosRef.current = new THREE.Vector3(
+        0,
+        isUnfolded ? centerY : 0.38 * scaleRatio,
+        -dist * 0.92
+      );
+      targetLookAtRef.current = new THREE.Vector3(
+        0,
+        isUnfolded ? centerY : 0.36 * scaleRatio,
+        spineZOffset * 2
+      );
     } else {
       // side-spine
-      targetCameraPosRef.current = new THREE.Vector3(1.65, 0.72, 0.48);
-      targetLookAtRef.current = new THREE.Vector3(0, 0.56, 0);
+      targetCameraPosRef.current = new THREE.Vector3(
+        1.65 * scaleRatio,
+        0.72 * scaleRatio,
+        0.48 * scaleRatio
+      );
+      targetLookAtRef.current = new THREE.Vector3(
+        0,
+        0.56 * scaleRatio,
+        spineZOffset
+      );
     }
     requestRenderRef.current?.();
   };
@@ -177,36 +207,55 @@ export const VinylCard3DViewer: React.FC<VinylCard3DViewerProps> = ({
     const container = mountRef.current;
     if (!container) return;
 
-    const isSoftwareGl = detectSoftwareWebGL();
-    const scene = new THREE.Scene();
-    sceneRef.current = scene;
-    const initialBg = isDarkMode ? "#18181A" : "#F2F2F7";
-    scene.background = new THREE.Color(initialBg);
-    scene.fog = new THREE.Fog(initialBg, 7, 16);
+    let disposed = false;
+    let initTimer = 0;
+    let cleanupScene: (() => void) | null = null;
 
-    const width = Math.max(320, container.clientWidth);
-    const height = Math.max(320, container.clientHeight);
-    const camera = new THREE.PerspectiveCamera(36, width / height, 0.05, 50);
-    camera.position.set(1.12, 0.18, 2.38);
+    const initThree = async () => {
+      if (disposed || !container) return;
 
-    const renderer = new THREE.WebGLRenderer({
-      antialias: !isSoftwareGl,
-      powerPreference: "high-performance",
-    });
-    renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.05;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
-    renderer.setSize(width, height);
-    renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    container.appendChild(renderer.domElement);
+      const isSoftwareGl = detectSoftwareWebGL();
+      await yieldFrame();
+      if (disposed) return;
 
-    const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    const envTex = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
-    scene.environment = envTex;
-    scene.environmentIntensity = 0.45;
-    pmremGenerator.dispose();
+      const scene = new THREE.Scene();
+      sceneRef.current = scene;
+
+      const width = Math.max(320, container.clientWidth);
+      const height = Math.max(320, container.clientHeight);
+      const camera = new THREE.PerspectiveCamera(36, width / height, 0.05, 50);
+      const initScaleRatio = dimsRef.current.isCd ? dimsRef.current.frontHeightMm / 188 : 1;
+      camera.position.set(1.12 * initScaleRatio, 0.18 * initScaleRatio, 2.38 * initScaleRatio);
+
+      const renderer = new THREE.WebGLRenderer({
+        antialias: !isSoftwareGl,
+        alpha: true,
+        powerPreference: "high-performance",
+      });
+      renderer.setClearColor(0x000000, 0);
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.05;
+      renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+      renderer.setSize(width, height);
+      renderer.shadowMap.enabled = !isSoftwareGl;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      container.appendChild(renderer.domElement);
+
+      await yieldFrame();
+      if (disposed) {
+        renderer.dispose();
+        if (renderer.domElement.parentNode === container) {
+          container.removeChild(renderer.domElement);
+        }
+        return;
+      }
+
+      const pmremGenerator = new THREE.PMREMGenerator(renderer);
+      const envTex = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+      scene.environment = envTex;
+      scene.environmentIntensity = 0.45;
+      pmremGenerator.dispose();
 
     // 3-Point Archival Studio Lighting (warm key + cool fill + soft rim)
     const hemiLight = new THREE.HemisphereLight(0xf6f8fc, 0xd8cfc2, 0.85);
@@ -267,7 +316,9 @@ export const VinylCard3DViewer: React.FC<VinylCard3DViewerProps> = ({
     const assemblyGroup = new THREE.Group();
     scene.add(assemblyGroup);
 
+    let spinePivotGroup: THREE.Group | null = null;
     let backPivotGroup: THREE.Group | null = null;
+    let activeIsTrifold = false;
     let currentFoldDeg = targetFoldRef.current;
     const disposableTextures: THREE.Texture[] = [shadowTex, bumpTex, envTex];
     const disposableMeshes: Array<{ geo: THREE.BufferGeometry; mats: THREE.Material[] }> = [];
@@ -281,33 +332,55 @@ export const VinylCard3DViewer: React.FC<VinylCard3DViewerProps> = ({
         mats.forEach((m) => m.dispose());
       });
       disposableMeshes.length = 0;
+      spinePivotGroup = null;
       backPivotGroup = null;
+      activeIsTrifold = false;
     };
 
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
 
+    const applyFoldRotation = (deg: number) => {
+      const rad = THREE.MathUtils.degToRad(deg);
+      if (activeIsTrifold && spinePivotGroup && backPivotGroup) {
+        spinePivotGroup.rotation.x = -rad / 2;
+        backPivotGroup.rotation.x = -rad / 2;
+      } else if (backPivotGroup) {
+        backPivotGroup.rotation.x = -rad;
+      }
+    };
+
     const buildCardGeometry = async (targetCard: VinylCardData) => {
+      if (disposed) return;
+      if (!isActiveRef.current) return;
+      if (lastBuiltCardRef.current === targetCard) return;
+
       setLoadingTextures(true);
       try {
-        const { frontCanvas, backCanvas, barColor } = await renderCardFacesToCanvases(
+        await yieldFrame();
+        if (disposed) return;
+
+        const { frontCanvas, backCanvas, spineCanvas } = await renderCardFacesToCanvases(
           targetCard,
-          3
+          isSoftwareGl ? 2 : 2.25
         );
-        const sizeSpec =
-          PRINT_SIZE_OPTIONS[targetCard.printSize] ?? PRINT_SIZE_OPTIONS["95x210"];
+        if (disposed) return;
+        await yieldFrame();
+        if (disposed) return;
+
+        const dims = getEffectiveCardDimensions(targetCard);
         const stock =
           PAPER_STOCK_OPTIONS[targetCard.paperStock] ?? PAPER_STOCK_OPTIONS["crisp-white"];
 
         clearAssembly();
 
         const unitPerMm = 0.01; // 100mm = 1 unit
-        const cardW = sizeSpec.widthMm * unitPerMm;
-        const frontH = sizeSpec.frontHeightMm * unitPerMm;
-        const backH = sizeSpec.backHeightMm * unitPerMm;
+        const cardW = dims.widthMm * unitPerMm;
+        const frontH = dims.frontHeightMm * unitPerMm;
+        const backH = dims.backHeightMm * unitPerMm;
+        const spineH = dims.spineHeightMm * unitPerMm;
         const thickness = 0.0046;
-        const creaseGap = 0.0032;
 
-        shadowPlane.position.y = -(frontH / 2 + 0.16);
+        shadowPlane.position.y = -(frontH / 2 + (dims.isCd ? 0.11 : 0.16));
 
         const frontTex = new THREE.CanvasTexture(frontCanvas);
         frontTex.colorSpace = THREE.SRGBColorSpace;
@@ -359,30 +432,82 @@ export const VinylCard3DViewer: React.FC<VinylCard3DViewerProps> = ({
         assemblyGroup.add(frontMesh);
         disposableMeshes.push({ geo: frontGeo, mats: frontMats });
 
-        // 2. Hinged Back Panel
-        backPivotGroup = new THREE.Group();
-        backPivotGroup.position.set(0, frontH / 2, 0);
-        assemblyGroup.add(backPivotGroup);
+        if (dims.isTrifold && spineCanvas && spineH > 0) {
+          activeIsTrifold = true;
 
-        const backGeo = new THREE.BoxGeometry(cardW, backH, thickness);
-        const backMats = [edgeMat, edgeMat, edgeMat, edgeMat, backFaceMat, plainPaperMat];
-        const backMesh = new THREE.Mesh(backGeo, backMats);
-        backMesh.position.set(0, backH / 2, 0);
-        backMesh.rotation.z = Math.PI;
-        backMesh.castShadow = !isSoftwareGl;
-        backMesh.receiveShadow = !isSoftwareGl;
-        backPivotGroup.add(backMesh);
-        disposableMeshes.push({ geo: backGeo, mats: backMats });
+          const spineTex = new THREE.CanvasTexture(spineCanvas);
+          spineTex.colorSpace = THREE.SRGBColorSpace;
+          spineTex.anisotropy = maxAniso;
+          spineTex.needsUpdate = true;
+          disposableTextures.push(spineTex);
 
-        const rad = THREE.MathUtils.degToRad(currentFoldDeg);
-        backPivotGroup.rotation.x = -rad;
+          const spineFaceMat = new THREE.MeshStandardMaterial({
+            map: spineTex,
+            bumpMap: bumpTex,
+            bumpScale: 0.0011,
+            roughness: 0.76,
+            metalness: 0.02,
+          });
+
+          // 2A. Hinged CD Top Spine Panel
+          spinePivotGroup = new THREE.Group();
+          spinePivotGroup.position.set(0, frontH / 2, 0);
+          assemblyGroup.add(spinePivotGroup);
+
+          const spineGeo = new THREE.BoxGeometry(cardW, spineH, thickness);
+          const spineMats = [edgeMat, edgeMat, edgeMat, edgeMat, spineFaceMat, plainPaperMat];
+          const spineMesh = new THREE.Mesh(spineGeo, spineMats);
+          spineMesh.position.set(0, spineH / 2, 0);
+          spineMesh.castShadow = !isSoftwareGl;
+          spineMesh.receiveShadow = !isSoftwareGl;
+          spinePivotGroup.add(spineMesh);
+          disposableMeshes.push({ geo: spineGeo, mats: spineMats });
+
+          // 2B. Hinged Back Panel attached to top edge of Spine
+          backPivotGroup = new THREE.Group();
+          backPivotGroup.position.set(0, spineH, 0);
+          spinePivotGroup.add(backPivotGroup);
+
+          const backGeo = new THREE.BoxGeometry(cardW, backH, thickness);
+          const backMats = [edgeMat, edgeMat, edgeMat, edgeMat, backFaceMat, plainPaperMat];
+          const backMesh = new THREE.Mesh(backGeo, backMats);
+          backMesh.position.set(0, backH / 2, 0);
+          backMesh.rotation.z = Math.PI;
+          backMesh.castShadow = !isSoftwareGl;
+          backMesh.receiveShadow = !isSoftwareGl;
+          backPivotGroup.add(backMesh);
+          disposableMeshes.push({ geo: backGeo, mats: backMats });
+        } else {
+          // 2. Standard 2-Panel Hinged Back Panel
+          backPivotGroup = new THREE.Group();
+          backPivotGroup.position.set(0, frontH / 2, 0);
+          assemblyGroup.add(backPivotGroup);
+
+          const backGeo = new THREE.BoxGeometry(cardW, backH, thickness);
+          const backMats = [edgeMat, edgeMat, edgeMat, edgeMat, backFaceMat, plainPaperMat];
+          const backMesh = new THREE.Mesh(backGeo, backMats);
+          backMesh.position.set(0, backH / 2, 0);
+          backMesh.rotation.z = Math.PI;
+          backMesh.castShadow = !isSoftwareGl;
+          backMesh.receiveShadow = !isSoftwareGl;
+          backPivotGroup.add(backMesh);
+          disposableMeshes.push({ geo: backGeo, mats: backMats });
+        }
+
+        applyFoldRotation(currentFoldDeg);
+        lastBuiltCardRef.current = targetCard;
+
+        await yieldFrame();
+        if (disposed) return;
 
         if (!isSoftwareGl) {
           renderer.compile(scene, camera);
         }
         requestRender();
       } finally {
-        setLoadingTextures(false);
+        if (!disposed) {
+          setLoadingTextures(false);
+        }
       }
     };
 
@@ -414,12 +539,18 @@ export const VinylCard3DViewer: React.FC<VinylCard3DViewerProps> = ({
     }
 
     function requestRender() {
+      if (disposed || !isActiveRef.current) return;
       if (renderBusy) {
         renderDirty = true;
         return;
       }
       renderBusy = true;
       frameId = requestAnimationFrame(() => {
+        if (disposed || !isActiveRef.current) {
+          renderBusy = false;
+          renderDirty = false;
+          return;
+        }
         renderDirty = false;
         const now = performance.now();
         const delta = Math.min(0.05, (now - lastTime) / 1000);
@@ -434,11 +565,11 @@ export const VinylCard3DViewer: React.FC<VinylCard3DViewerProps> = ({
             9,
             delta
           );
-          backPivotGroup.rotation.x = -THREE.MathUtils.degToRad(currentFoldDeg);
+          applyFoldRotation(currentFoldDeg);
           needsAnother = true;
         } else if (backPivotGroup) {
           currentFoldDeg = targetFoldRef.current;
-          backPivotGroup.rotation.x = -THREE.MathUtils.degToRad(currentFoldDeg);
+          applyFoldRotation(currentFoldDeg);
         }
 
         if (targetCameraPosRef.current && targetLookAtRef.current) {
@@ -499,7 +630,7 @@ export const VinylCard3DViewer: React.FC<VinylCard3DViewerProps> = ({
 
         const done = () => {
           renderBusy = false;
-          if (renderDirty || needsAnother) {
+          if (!disposed && isActiveRef.current && (renderDirty || needsAnother)) {
             requestRender();
           }
         };
@@ -514,20 +645,21 @@ export const VinylCard3DViewer: React.FC<VinylCard3DViewerProps> = ({
     requestRenderRef.current = requestRender;
 
     const handleResize = () => {
-      if (!container) return;
+      if (disposed || !container) return;
       const w = Math.max(320, container.clientWidth);
       const h = Math.max(320, container.clientHeight);
+      if (w <= 0 || h <= 0) return;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
       requestRender();
     };
+    handleResizeRef.current = handleResize;
+
     const ro = new ResizeObserver(handleResize);
     ro.observe(container);
 
-    void buildCardGeometry(card);
-
-    return () => {
+    cleanupScene = () => {
       ro.disconnect();
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
@@ -541,15 +673,37 @@ export const VinylCard3DViewer: React.FC<VinylCard3DViewerProps> = ({
         container.removeChild(renderer.domElement);
       }
       requestRenderRef.current = null;
+      handleResizeRef.current = null;
       rebuildModelRef.current = null;
       sceneRef.current = null;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+
+    void buildCardGeometry(latestCardRef.current);
+  };
+
+  initTimer = window.setTimeout(() => {
+    void initThree();
+  }, 220);
+
+  return () => {
+    disposed = true;
+    window.clearTimeout(initTimer);
+    cleanupScene?.();
+  };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+}, []);
+
+useEffect(() => {
+  if (isActiveRef.current) {
+    void rebuildModelRef.current?.(card);
+  }
+}, [card]);
 
   useEffect(() => {
-    void rebuildModelRef.current?.(card);
-  }, [card]);
+    if (cameraCommand.seq === 0) return;
+    applyCameraPreset(cameraCommand.preset, foldDegrees);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cameraCommand]);
 
   return (
     <div className="relative h-full w-full overflow-hidden select-none">
@@ -557,124 +711,8 @@ export const VinylCard3DViewer: React.FC<VinylCard3DViewerProps> = ({
       <div ref={mountRef} className="h-full w-full cursor-grab active:cursor-grabbing" />
 
       {loadingTextures && (
-        <div className="am-glass-capsule pointer-events-none absolute top-16 left-1/2 -translate-x-1/2 rounded-full px-4 py-1.5 text-xs font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">
+        <div className="am-glass-dropdown pointer-events-none absolute top-16 left-1/2 -translate-x-1/2 rounded-xl px-4 py-1.5 text-xs font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">
           正在生成 3D 实体卡纸贴图...
-        </div>
-      )}
-
-      {/* Fully Collapsible Bottom Control Dock with 2D/3D Mode Switch & Close Button */}
-      <div
-        className={`absolute bottom-5 left-1/2 z-20 w-[min(840px,94vw)] -translate-x-1/2 transition-transform duration-300 ease-out ${
-          dockCollapsed ? "translate-y-[calc(100%+24px)] pointer-events-none" : "translate-y-0"
-        }`}
-      >
-        <div className="flex justify-center">
-          <button
-            type="button"
-            onClick={() => setDockCollapsed(true)}
-            className="am-glass-capsule inline-flex items-center gap-1 rounded-t-2xl !border-b-0 px-3.5 py-1 text-[11px] font-medium text-[#6E6E73] hover:text-[#1D1D1F] dark:text-[#AEAEB2] dark:hover:text-white"
-          >
-            <ChevronDown className="h-3.5 w-3.5" />
-            <span>收起控制栏</span>
-          </button>
-        </div>
-
-        <div className="am-glass-capsule flex flex-wrap items-center justify-between gap-3 rounded-3xl px-4 py-2.5 sm:rounded-full">
-          {/* Mode Switch & Camera Angle Presets */}
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => onZoomModeChange("2d")}
-                className={`rounded-full px-3 py-1 text-xs transition-colors whitespace-nowrap ${
-                  zoomMode === "2d"
-                    ? "am-glass-btn-contrast font-semibold"
-                    : "am-glass-btn font-medium"
-                }`}
-              >
-                平面高清
-              </button>
-              <button
-                type="button"
-                onClick={() => onZoomModeChange("3d")}
-                className={`rounded-full px-3 py-1 text-xs transition-colors whitespace-nowrap ${
-                  zoomMode === "3d"
-                    ? "am-glass-btn-contrast font-semibold"
-                    : "am-glass-btn font-medium"
-                }`}
-              >
-                3D 实体
-              </button>
-            </div>
-
-            <div className="mx-0.5 h-4 w-px bg-black/[0.1] dark:bg-white/[0.14]" />
-
-            {(
-              [
-                { id: "front-angle", label: "立体正面" },
-                { id: "front", label: "正视" },
-                { id: "back", label: "背面" },
-                { id: "side-spine", label: "折脊" },
-              ] as const
-            ).map((preset) => (
-              <button
-                key={preset.id}
-                type="button"
-                onClick={() => applyCameraPreset(preset.id)}
-                className={`rounded-full px-3 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
-                  activePreset === preset.id
-                    ? "am-glass-btn-contrast font-semibold"
-                    : "am-glass-btn"
-                }`}
-              >
-                {preset.label}
-              </button>
-            ))}
-          </div>
-
-          {/* Fold Angle Slider + Quick Fold/Unfold Reset */}
-          <div className="flex flex-wrap items-center gap-2.5">
-            <label className="flex items-center gap-2 text-xs font-medium text-[#6E6E73] dark:text-[#AEAEB2]">
-              <span className="whitespace-nowrap">对折</span>
-              <input
-                type="range"
-                min={0}
-                max={179}
-                value={foldDegrees}
-                onChange={(e) => setFoldDegrees(Number(e.target.value))}
-                className="h-1.5 w-24 accent-[#1D1D1F] dark:accent-[#F5F5F7]"
-              />
-              <span className="w-8 text-right font-mono text-[11px] text-[#1D1D1F] tabular-nums dark:text-[#F5F5F7]">
-                {foldDegrees}°
-              </span>
-            </label>
-
-            <button
-              type="button"
-              onClick={() => {
-                setFoldDegrees((prev) => (prev > 90 ? 0 : 178));
-                setTimeout(() => applyCameraPreset("front-angle"), 20);
-              }}
-              className="am-glass-btn inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium whitespace-nowrap"
-            >
-              <RotateCcw className="h-3 w-3 text-[#6E6E73] dark:text-[#AEAEB2]" />
-              <span>{foldDegrees > 90 ? "展开" : "对折"}</span>
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* When dock is fully collapsed, show only a minimal expand button at bottom center */}
-      {dockCollapsed && (
-        <div className="absolute bottom-5 left-1/2 z-20 -translate-x-1/2 pointer-events-auto">
-          <button
-            type="button"
-            onClick={() => setDockCollapsed(false)}
-            className="am-glass-capsule inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-medium text-[#1D1D1F] dark:text-[#F5F5F7]"
-          >
-            <ChevronUp className="h-4 w-4 text-[#1D1D1F] dark:text-[#F5F5F7]" />
-            <span>展开 3D 控制栏</span>
-          </button>
         </div>
       )}
     </div>

@@ -2,7 +2,11 @@ import adventureArchive from "../data/adventurePreset.json";
 
 export type PaperStock = "crisp-white" | "warm-alabaster" | "vintage-cream";
 export type PrintSize = "95x210" | "100x215" | "a5";
+export type CdPrintSize = "cd-54x114" | "cd-50x110" | "cd-60x118";
+export type CdFoldMode = "trifold" | "bifold";
 export type CoverShadowStyle = "none" | "soft" | "deep";
+export type SpineDisplayMode = "classic" | "solid";
+export type SpineTextColor = "ink" | "white";
 
 export type CardTextModuleId =
   | "genre"
@@ -15,7 +19,9 @@ export type CardTextModuleId =
   | "tracks"
   | "characteristics"
   | "coverCredit"
-  | "backPurchase";
+  | "backPurchase"
+  | "moreAlbums"
+  | "spine";
 
 export type CardFontPresetId =
   | "default"
@@ -36,6 +42,8 @@ export const CARD_TEXT_MODULE_LABELS: Record<CardTextModuleId, string> = {
   characteristics: "音乐特性",
   coverCredit: "封面注释",
   backPurchase: "背面购入记录",
+  moreAlbums: "更多专辑矩阵",
+  spine: "顶脊文字",
 };
 
 export const CARD_FONT_OPTIONS: Array<{
@@ -117,10 +125,237 @@ export interface VinylCardData {
   paperStock: PaperStock;
   printSize: PrintSize;
   cardFormat?: "lp" | "cd";
+  cdPrintSize?: CdPrintSize;
+  cdFoldMode?: CdFoldMode;
   cdSpineThickness?: number;
+  lpSpineThickness?: number;
+  spineDisplayMode?: SpineDisplayMode;
+  showSpineText?: boolean;
+  spineTextColor?: SpineTextColor;
+  showCdCover?: boolean;
+  showLpCover?: boolean;
+  coverRadius?: number;
+  cdModuleOrder?: CardTextModuleId[];
+  cdHiddenModules?: CardTextModuleId[];
+  cdMoreAlbums?: string[];
+  lpModuleOrder?: CardTextModuleId[];
+  lpHiddenModules?: CardTextModuleId[];
+  lpMoreAlbums?: string[];
+  moreAlbumsRadius?: number;
   coverShadow: number | CoverShadowStyle;
   showCropMarks: boolean;
   updatedAt: number;
+}
+
+export const DEFAULT_CD_MODULE_ORDER: CardTextModuleId[] = [
+  "tagline",
+  "editionInfo",
+  "tracks",
+  "awards",
+  "characteristics",
+  "moreAlbums",
+];
+
+export function normalizeCdModuleOrder(order?: CardTextModuleId[]): CardTextModuleId[] {
+  const validSet = new Set<CardTextModuleId>(DEFAULT_CD_MODULE_ORDER);
+  const result: CardTextModuleId[] = [];
+  if (Array.isArray(order)) {
+    for (const id of order) {
+      if (validSet.has(id) && !result.includes(id)) {
+        result.push(id);
+      }
+    }
+  }
+  for (const id of DEFAULT_CD_MODULE_ORDER) {
+    if (!result.includes(id)) {
+      result.push(id);
+    }
+  }
+  return result;
+}
+
+export function cdModuleHasContent(
+  card: Pick<
+    VinylCardData,
+    | "tagline"
+    | "editionInfo"
+    | "tracklist"
+    | "awardsAndReviews"
+    | "musicalCharacteristics"
+    | "cdMoreAlbums"
+  >,
+  modId: CardTextModuleId
+): boolean {
+  switch (modId) {
+    case "tagline":
+      return (card.tagline ?? "").trim().length > 0;
+    case "editionInfo":
+      return (card.editionInfo ?? "").trim().length > 0;
+    case "tracks":
+      return (card.tracklist ?? []).some((t) => t.trim().length > 0);
+    case "awards":
+      return (card.awardsAndReviews ?? []).some((a) => a.trim().length > 0);
+    case "characteristics":
+      return (card.musicalCharacteristics ?? []).some((p) => p.trim().length > 0);
+    case "moreAlbums":
+      return (card.cdMoreAlbums ?? []).some((u) => u.trim().length > 0);
+    default:
+      return false;
+  }
+}
+
+export function isCdModuleVisible(
+  card: Pick<
+    VinylCardData,
+    | "tagline"
+    | "editionInfo"
+    | "tracklist"
+    | "awardsAndReviews"
+    | "musicalCharacteristics"
+    | "cdMoreAlbums"
+    | "cdHiddenModules"
+  >,
+  modId: CardTextModuleId
+): boolean {
+  if (!cdModuleHasContent(card, modId)) return false;
+  return !(card.cdHiddenModules ?? []).includes(modId);
+}
+
+export const DEFAULT_LP_MODULE_ORDER: CardTextModuleId[] = [
+  "tagline",
+  "editionInfo",
+  "awards",
+  "tracks",
+  "characteristics",
+  "coverCredit",
+  "moreAlbums",
+];
+
+export function normalizeLpModuleOrder(order?: CardTextModuleId[]): CardTextModuleId[] {
+  const validSet = new Set<CardTextModuleId>(DEFAULT_LP_MODULE_ORDER);
+  const result: CardTextModuleId[] = [];
+  if (Array.isArray(order)) {
+    for (const id of order) {
+      if (validSet.has(id) && !result.includes(id)) {
+        result.push(id);
+      }
+    }
+  }
+  for (const id of DEFAULT_LP_MODULE_ORDER) {
+    if (!result.includes(id)) {
+      result.push(id);
+    }
+  }
+  return result;
+}
+
+export function lpModuleHasContent(
+  card: Pick<
+    VinylCardData,
+    | "tagline"
+    | "editionInfo"
+    | "awardsAndReviews"
+    | "tracklist"
+    | "musicalCharacteristics"
+    | "coverArtCredit"
+    | "coverArtIllustration"
+    | "coverArtPhotography"
+    | "coverArtDesign"
+    | "coverArtNote"
+    | "lpMoreAlbums"
+  >,
+  modId: CardTextModuleId
+): boolean {
+  switch (modId) {
+    case "tagline":
+      return (card.tagline ?? "").trim().length > 0;
+    case "editionInfo":
+      return (card.editionInfo ?? "").trim().length > 0;
+    case "awards":
+      return (card.awardsAndReviews ?? []).some((a) => a.trim().length > 0);
+    case "tracks":
+      return (card.tracklist ?? []).some((t) => t.trim().length > 0);
+    case "characteristics":
+      return (card.musicalCharacteristics ?? []).some((p) => p.trim().length > 0);
+    case "coverCredit":
+      return Boolean(
+        resolveCoverArtCreditDisplay(card) || (card.coverArtNote ?? "").trim().length > 0
+      );
+    case "moreAlbums":
+      return (card.lpMoreAlbums ?? []).some((u) => u.trim().length > 0);
+    default:
+      return false;
+  }
+}
+
+export function isLpModuleVisible(
+  card: Pick<
+    VinylCardData,
+    | "tagline"
+    | "editionInfo"
+    | "awardsAndReviews"
+    | "tracklist"
+    | "musicalCharacteristics"
+    | "coverArtCredit"
+    | "coverArtIllustration"
+    | "coverArtPhotography"
+    | "coverArtDesign"
+    | "coverArtNote"
+    | "lpMoreAlbums"
+    | "lpHiddenModules"
+  >,
+  modId: CardTextModuleId
+): boolean {
+  if (!lpModuleHasContent(card, modId)) return false;
+  return !(card.lpHiddenModules ?? []).includes(modId);
+}
+
+export const DEFAULT_MORE_ALBUMS_RADIUS_PCT = 6;
+export const DEFAULT_COVER_RADIUS_PCT = 0;
+
+export function resolveMoreAlbumsRadiusPct(
+  card: Pick<VinylCardData, "moreAlbumsRadius">
+): number {
+  const raw = card.moreAlbumsRadius;
+  if (typeof raw !== "number" || !Number.isFinite(raw)) {
+    return DEFAULT_MORE_ALBUMS_RADIUS_PCT;
+  }
+  return Math.max(0, Math.min(50, Math.round(raw)));
+}
+
+export function resolveCoverRadiusPct(
+  card: Pick<VinylCardData, "coverRadius">
+): number {
+  const raw = card.coverRadius;
+  if (typeof raw !== "number" || !Number.isFinite(raw)) {
+    return DEFAULT_COVER_RADIUS_PCT;
+  }
+  return Math.max(0, Math.min(50, Math.round(raw)));
+}
+
+export function resolveSpineDisplayMode(
+  card: Pick<VinylCardData, "spineDisplayMode">
+): SpineDisplayMode {
+  return card.spineDisplayMode === "solid" ? "solid" : "classic";
+}
+
+export function resolveShowSpineText(
+  card: Pick<VinylCardData, "showSpineText">
+): boolean {
+  return card.showSpineText !== false;
+}
+
+export function resolveSpineTextColor(
+  card: Pick<VinylCardData, "spineTextColor">
+): SpineTextColor {
+  return card.spineTextColor === "white" ? "white" : "ink";
+}
+
+export function canSpineFitText(
+  spineHeightPxPreview: number,
+  isCompactCd: boolean
+): boolean {
+  return spineHeightPxPreview >= (isCompactCd ? 14 : 16);
 }
 
 export const PAPER_STOCK_OPTIONS: Record<
@@ -198,6 +433,141 @@ export const PRINT_SIZE_OPTIONS: Record<
     heightPxPreview: 883,
   },
 };
+
+export const CD_PRINT_SIZE_OPTIONS: Record<
+  CdPrintSize,
+  {
+    label: string;
+    widthMm: number;
+    frontHeightMm: number;
+    backHeightMm: number;
+    widthPxPreview: number;
+    frontHeightPxPreview: number;
+    backHeightPxPreview: number;
+  }
+> = {
+  "cd-54x114": {
+    label: "54 × 114 mm（标准 CD 迷你卡 · 适配胶盒封面）",
+    widthMm: 54,
+    frontHeightMm: 114,
+    backHeightMm: 54,
+    widthPxPreview: 259,
+    frontHeightPxPreview: 547,
+    backHeightPxPreview: 259,
+  },
+  "cd-50x110": {
+    label: "50 × 110 mm（纤巧书签 CD 卡 · 窄幅精简）",
+    widthMm: 50,
+    frontHeightMm: 110,
+    backHeightMm: 50,
+    widthPxPreview: 240,
+    frontHeightPxPreview: 528,
+    backHeightPxPreview: 240,
+  },
+  "cd-60x118": {
+    label: "60 × 118 mm（加宽 CD 典藏卡 · 可容更多曲目）",
+    widthMm: 60,
+    frontHeightMm: 118,
+    backHeightMm: 60,
+    widthPxPreview: 288,
+    frontHeightPxPreview: 566,
+    backHeightPxPreview: 288,
+  },
+};
+
+export const CD_SPINE_PRESETS: Array<{
+  thicknessMm: number;
+  label: string;
+  desc: string;
+}> = [
+  { thicknessMm: 5, label: "5 mm", desc: "纤薄单碟盒" },
+  { thicknessMm: 7, label: "7 mm", desc: "纸质薄卡套" },
+  { thicknessMm: 10, label: "10 mm", desc: "标准透明胶盒" },
+  { thicknessMm: 12, label: "12 mm", desc: "厚装 DigiPak" },
+  { thicknessMm: 24, label: "24 mm", desc: "双碟厚盒" },
+];
+
+export const LP_SPINE_PRESETS: Array<{
+  thicknessMm: number;
+  label: string;
+  desc: string;
+}> = [
+  { thicknessMm: 0, label: "0 mm", desc: "标准单碟对折" },
+  { thicknessMm: 5, label: "5 mm", desc: "双碟薄外盒" },
+  { thicknessMm: 10, label: "10 mm", desc: "三碟装厚盒" },
+  { thicknessMm: 14, label: "14 mm", desc: "四碟套装盒" },
+  { thicknessMm: 19, label: "19 mm", desc: "豪华多碟盒" },
+];
+
+export function resolveCdSpineThicknessMm(card: Pick<VinylCardData, "cardFormat" | "cdSpineThickness">): number {
+  if (card.cardFormat !== "cd") return 0;
+  const raw = Number(card.cdSpineThickness ?? 10);
+  if (!Number.isFinite(raw)) return 10;
+  return Math.max(4, Math.min(28, Math.round(raw * 2) / 2));
+}
+
+export function clampLpSpineThicknessMm(val?: number): number {
+  if (typeof val !== "number" || !Number.isFinite(val) || val <= 0) return 0;
+  return Math.max(0, Math.min(19, Math.round(val * 2) / 2));
+}
+
+export function resolveLpSpineThicknessMm(
+  card: Pick<VinylCardData, "cardFormat" | "lpSpineThickness">
+): number {
+  if (card.cardFormat === "cd") return 0;
+  return clampLpSpineThicknessMm(card.lpSpineThickness);
+}
+
+export function getEffectiveCardDimensions(card: VinylCardData): {
+  isCd: boolean;
+  isTrifold: boolean;
+  widthMm: number;
+  frontHeightMm: number;
+  backHeightMm: number;
+  spineHeightMm: number;
+  widthPxPreview: number;
+  frontHeightPxPreview: number;
+  backHeightPxPreview: number;
+  spineHeightPxPreview: number;
+} {
+  if (card.cardFormat === "cd") {
+    const cdSpec =
+      CD_PRINT_SIZE_OPTIONS[card.cdPrintSize ?? "cd-54x114"] ??
+      CD_PRINT_SIZE_OPTIONS["cd-54x114"];
+    const spineHeightMm = resolveCdSpineThicknessMm(card);
+    const isTrifold = spineHeightMm > 0;
+    const spineHeightPxPreview = Math.round(spineHeightMm * 4.8);
+    return {
+      isCd: true,
+      isTrifold,
+      widthMm: cdSpec.widthMm,
+      frontHeightMm: cdSpec.frontHeightMm,
+      backHeightMm: cdSpec.backHeightMm,
+      spineHeightMm,
+      widthPxPreview: cdSpec.widthPxPreview,
+      frontHeightPxPreview: cdSpec.frontHeightPxPreview,
+      backHeightPxPreview: cdSpec.backHeightPxPreview,
+      spineHeightPxPreview,
+    };
+  }
+
+  const lpSpec = PRINT_SIZE_OPTIONS[card.printSize] ?? PRINT_SIZE_OPTIONS["95x210"];
+  const spineHeightMm = resolveLpSpineThicknessMm(card);
+  const isTrifold = spineHeightMm > 0;
+  const spineHeightPxPreview = Math.round(spineHeightMm * 4.8);
+  return {
+    isCd: false,
+    isTrifold,
+    widthMm: lpSpec.widthMm,
+    frontHeightMm: lpSpec.frontHeightMm,
+    backHeightMm: lpSpec.backHeightMm,
+    spineHeightMm,
+    widthPxPreview: lpSpec.widthPxPreview,
+    frontHeightPxPreview: lpSpec.frontHeightPxPreview,
+    backHeightPxPreview: lpSpec.backHeightPxPreview,
+    spineHeightPxPreview,
+  };
+}
 
 export function resolveCoverShadowStrength(val?: number | CoverShadowStyle): number {
   if (typeof val === "number" && Number.isFinite(val)) {
@@ -326,6 +696,12 @@ export const ADVENTURE_PRESET: VinylCardData = {
   printSize: rawAdventure.printSize as PrintSize,
   cardFormat: "lp",
   cdSpineThickness: 10,
+  lpSpineThickness: 0,
+  spineDisplayMode: "classic",
+  showSpineText: true,
+  spineTextColor: "ink",
+  showLpCover: true,
+  coverRadius: DEFAULT_COVER_RADIUS_PCT,
   moduleFonts: (rawAdventure.moduleFonts ?? {}) as Partial<
     Record<CardTextModuleId, CardFontPresetId>
   >,
@@ -365,6 +741,73 @@ export const BLANK_CARD: VinylCardData = {
   printSize: "95x210",
   cardFormat: "lp",
   cdSpineThickness: 10,
+  lpSpineThickness: 0,
+  spineDisplayMode: "classic",
+  showSpineText: true,
+  spineTextColor: "ink",
+  showLpCover: true,
+  coverRadius: DEFAULT_COVER_RADIUS_PCT,
+  lpModuleOrder: [...DEFAULT_LP_MODULE_ORDER],
+  lpHiddenModules: [],
+  lpMoreAlbums: [],
+  moreAlbumsRadius: DEFAULT_MORE_ALBUMS_RADIUS_PCT,
+  coverShadow: 0,
+  showCropMarks: false,
+  updatedAt: Date.now(),
+};
+
+export const BLANK_CD_CARD: VinylCardData = {
+  id: "custom-cd-blank",
+  genre: "Genre / Style",
+  title: "CD Album Title",
+  coverUrl: "",
+  customBarColor: "",
+  personnel: "Artist / Performer",
+  originalLabel: "Label",
+  originalYear: "2001",
+  originalRegion: "JP",
+  reissueLabel: "",
+  reissueYear: "",
+  reissueRegion: "",
+  catalogNumber: "CD-001",
+  purchaseChannel: "",
+  purchaseDate: "",
+  purchasePrice: "",
+  showPurchaseFlap: true,
+  tagline: "",
+  editionInfo: "首版 CD ·  jewel case 装帧",
+  awardsAndReviews: [],
+  tracklist: ["1. Track One", "2. Track Two", "3. Track Three", "4. Track Four"],
+  musicalCharacteristics: [],
+  coverArtIllustration: "",
+  coverArtPhotography: "",
+  coverArtDesign: "",
+  coverArtCredit: "",
+  coverArtNote: "",
+  paperStock: "crisp-white",
+  printSize: "95x210",
+  cardFormat: "cd",
+  cdPrintSize: "cd-54x114",
+  cdFoldMode: "trifold",
+  cdSpineThickness: 10,
+  lpSpineThickness: 0,
+  spineDisplayMode: "classic",
+  showSpineText: true,
+  spineTextColor: "ink",
+  showCdCover: true,
+  showLpCover: true,
+  coverRadius: DEFAULT_COVER_RADIUS_PCT,
+  cdModuleOrder: [
+    "tagline",
+    "editionInfo",
+    "tracks",
+    "awards",
+    "characteristics",
+    "moreAlbums",
+  ],
+  cdHiddenModules: [],
+  cdMoreAlbums: [],
+  moreAlbumsRadius: DEFAULT_MORE_ALBUMS_RADIUS_PCT,
   coverShadow: 0,
   showCropMarks: false,
   updatedAt: Date.now(),

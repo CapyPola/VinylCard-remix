@@ -1,6 +1,15 @@
 import {
+  clampLpSpineThicknessMm,
+  normalizeCdModuleOrder,
+  normalizeLpModuleOrder,
   parseLegacyCoverArtCredit,
+  resolveCoverRadiusPct,
   resolveCoverShadowStrength,
+  resolveMoreAlbumsRadiusPct,
+  resolveShowSpineText,
+  resolveSpineDisplayMode,
+  resolveSpineTextColor,
+  type CardTextModuleId,
   type VinylCardData,
 } from "../types/card";
 import { resolveDisplayCoverUrl } from "../components/VinylCard";
@@ -160,6 +169,38 @@ function sanitizeImportedCard(raw: Partial<VinylCardData>): VinylCardData {
       raw.printSize === "100x215" || raw.printSize === "a5"
         ? raw.printSize
         : "95x210",
+    cardFormat: raw.cardFormat === "cd" ? "cd" : "lp",
+    cdPrintSize:
+      raw.cdPrintSize === "cd-50x110" || raw.cdPrintSize === "cd-60x118"
+        ? raw.cdPrintSize
+        : "cd-54x114",
+    cdFoldMode: "trifold",
+    cdSpineThickness:
+      typeof raw.cdSpineThickness === "number" && Number.isFinite(raw.cdSpineThickness)
+        ? Math.max(4, Math.min(28, raw.cdSpineThickness))
+        : 10,
+    lpSpineThickness: clampLpSpineThicknessMm(raw.lpSpineThickness),
+    spineDisplayMode: resolveSpineDisplayMode(raw),
+    showSpineText: resolveShowSpineText(raw),
+    spineTextColor: resolveSpineTextColor(raw),
+    showCdCover: raw.showCdCover ?? true,
+    showLpCover: raw.showLpCover ?? true,
+    coverRadius: resolveCoverRadiusPct(raw),
+    cdModuleOrder: normalizeCdModuleOrder(raw.cdModuleOrder as CardTextModuleId[] | undefined),
+    cdHiddenModules: Array.isArray(raw.cdHiddenModules)
+      ? (raw.cdHiddenModules as CardTextModuleId[])
+      : [],
+    cdMoreAlbums: Array.isArray(raw.cdMoreAlbums) ? raw.cdMoreAlbums.map(String) : [],
+    lpModuleOrder: normalizeLpModuleOrder(raw.lpModuleOrder as CardTextModuleId[] | undefined),
+    lpHiddenModules: Array.isArray(raw.lpHiddenModules)
+      ? (raw.lpHiddenModules as CardTextModuleId[])
+      : [],
+    lpMoreAlbums: Array.isArray(raw.lpMoreAlbums) ? raw.lpMoreAlbums.map(String) : [],
+    moreAlbumsRadius: resolveMoreAlbumsRadiusPct(raw),
+    moduleFonts:
+      raw.moduleFonts && typeof raw.moduleFonts === "object"
+        ? raw.moduleFonts
+        : {},
     coverShadow: resolveCoverShadowStrength(raw.coverShadow),
     showCropMarks: Boolean(raw.showCropMarks),
     updatedAt: Date.now(),
