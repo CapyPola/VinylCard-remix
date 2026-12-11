@@ -82,42 +82,41 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
   const [dragOverSlotUid, setDragOverSlotUid] = useState<string | null>(null);
   const [isDraggingOutsidePaper, setIsDraggingOutsidePaper] = useState(false);
 
-  // Deduplicated pool: active edited card first + other active format draft + archive cards
-  const { cardPool, cardPoolMap } = useMemo(() => {
-    const activeFmt = card.cardFormat ?? "lp";
-    const map = new Map<string, VinylCardData>();
-    map.set(card.id, card);
-    if (otherFormatCard && !map.has(otherFormatCard.id)) {
-      map.set(otherFormatCard.id, otherFormatCard);
-    }
-    const sameFmt: VinylCardData[] = [];
-    const otherFmt: VinylCardData[] = [];
+  // Selectable pool strictly reflects savedCards (我的卡片), deduplicated by id
+  const { cardPool, cardPoolMap, resolveCardMap } = useMemo(() => {
+    const poolMap = new Map<string, VinylCardData>();
     savedCards.forEach((c) => {
-      if (map.has(c.id)) return;
-      if ((c.cardFormat ?? "lp") === activeFmt) {
-        sameFmt.push(c);
-      } else {
-        otherFmt.push(c);
+      if (!poolMap.has(c.id)) {
+        poolMap.set(c.id, c);
       }
     });
-    sameFmt.forEach((c) => map.set(c.id, c));
-    otherFmt.forEach((c) => map.set(c.id, c));
+
+    // Separate lookup map for resolving already-placed active/unsaved slots on the sheet
+    const lookupMap = new Map<string, VinylCardData>(poolMap);
+    if (otherFormatCard && !lookupMap.has(otherFormatCard.id)) {
+      lookupMap.set(otherFormatCard.id, otherFormatCard);
+    }
+    if (!lookupMap.has(card.id)) {
+      lookupMap.set(card.id, card);
+    }
+
     return {
-      cardPool: Array.from(map.values()),
-      cardPoolMap: map,
+      cardPool: Array.from(poolMap.values()),
+      cardPoolMap: poolMap,
+      resolveCardMap: lookupMap,
     };
   }, [card, otherFormatCard, savedCards]);
 
   const resolveSheetItems = (configs: SheetCardSlotConfig[]): SheetItemInput[] =>
     configs.map((slot) => ({
       uid: slot.uid,
-      card: cardPoolMap.get(slot.cardId) ?? card,
+      card: resolveCardMap.get(slot.cardId) ?? card,
       includePurchaseInfo: slot.includePurchaseInfo,
     }));
 
   const resolvedItems = useMemo(
     () => resolveSheetItems(sheetItems),
-    [sheetItems, cardPoolMap, card]
+    [sheetItems, resolveCardMap, card]
   );
 
   const packResult = useMemo(
@@ -333,7 +332,7 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
                   style={{ fontFamily: "var(--font-display)" }}
                   className="text-base font-bold tracking-tight text-[#1D1D1F] dark:text-[#F5F5F7]"
                 >
-                  A4 自动排版与无损导出工作台
+                  自动排版与导出工作台
                 </h2>
                 <p className="mt-0.5 text-xs text-[#6E6E73] tabular-nums dark:text-[#98989D]">
                   {orientation === "landscape" ? "横向" : "竖向"} A4 纸张（{sheetWidthCm} ×{" "}
@@ -495,8 +494,13 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
                     </span>
                   </div>
 
-                  <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
-                    {cardPool.map((item) => {
+                  {cardPool.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-black/[0.12] px-3 py-2.5 text-center text-[11.5px] text-[#6E6E73] dark:border-white/[0.14] dark:text-[#98989D]">
+                      我的卡片暂无可排项目，请先在左侧点击「保存卡片」添加至我的卡片
+                    </div>
+                  ) : (
+                    <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
+                      {cardPool.map((item) => {
                       const placedCount = countByCardId.get(item.id) ?? 0;
                       const thumbUrl = resolveDisplayCoverUrl(item.coverUrl);
                       return (
@@ -554,20 +558,22 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
                         </button>
                       );
                     })}
-                  </div>
+                    </div>
+                  )}
                 </div>
               </div>
 
               {/* Live A4 Sheet Preview with Drop-to-Add, Drag-to-Reorder & Drag-Out-to-Remove */}
-              <div className="no-scrollbar relative flex justify-center overflow-auto rounded-2xl border border-black/[0.07] bg-[#E5E5EA]/65 p-6 backdrop-blur-[12px] dark:border-white/[0.08] dark:bg-black/30">
+              <div className="relative rounded-2xl border border-black/[0.07] bg-[#E5E5EA]/65 backdrop-blur-[12px] dark:border-white/[0.08] dark:bg-black/30">
                 {draggingSlotUid && isDraggingOutsidePaper && (
-                  <div className="pointer-events-none sticky top-2 z-20 mb-2 h-0 flex justify-center">
+                  <div className="pointer-events-none absolute inset-x-0 top-3 z-30 flex justify-center">
                     <div className="am-glass-dropdown rounded-full px-3.5 py-1 text-[11px] font-semibold text-[#D70015] dark:text-[#FF453A]">
                       松手即可将该卡片移出排版
                     </div>
                   </div>
                 )}
-                <div className="inline-flex flex-col shadow-[0_18px_46px_rgba(0,0,0,0.16)]">
+                <div className="no-scrollbar flex justify-center overflow-auto p-6">
+                  <div className="inline-flex flex-col shadow-[0_18px_46px_rgba(0,0,0,0.16)]">
                   <div
                     onDragOver={(e) => {
                       const hasPool =
@@ -736,6 +742,7 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
                     )}
                   </div>
                 </div>
+                </div>
               </div>
             </div>
 
@@ -794,15 +801,7 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
                   ) : (
                     <Download className="h-3.5 w-3.5 text-[#6E6E73] dark:text-[#98989D]" />
                   )}
-                  <span>
-                    {exportingPng
-                      ? "生成 PNG 中..."
-                      : pngWithA4Border
-                        ? "导出 A4 排版 PNG"
-                        : packResult.placements.length > 1
-                          ? `导出 ${packResult.placements.length} 张无白边 PNG`
-                          : "导出无白边 PNG"}
-                  </span>
+                  <span>导出为PNG</span>
                 </button>
 
                 <button
@@ -818,7 +817,7 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
                   ) : (
                     <FileText className="h-3.5 w-3.5" />
                   )}
-                  <span>{exportingPdf ? "生成可编辑 PDF 中..." : "导出可编辑 PDF"}</span>
+                  <span>导出为PDF</span>
                 </button>
               </div>
             </div>

@@ -47,7 +47,7 @@ export interface SheetPackResult {
 
 const A4_SHORT_MM = 210;
 const A4_LONG_MM = 297;
-const MIN_MARGIN_MM = 5;
+const MIN_MARGIN_MM = 2.5; // >= 0.5 cm (5 mm) total blank margin along A4 height (297 - 5 = 292 mm)
 const CARD_GAP_MM = 6;
 const EPS = 0.01;
 

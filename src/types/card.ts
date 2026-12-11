@@ -1,8 +1,15 @@
 import adventureArchive from "../data/adventurePreset.json";
 
 export type PaperStock = "crisp-white" | "warm-alabaster" | "vintage-cream";
-export type PrintSize = "95x210" | "100x215" | "a5";
-export type CdPrintSize = "cd-54x114" | "cd-50x110" | "cd-60x118";
+export type PrintSize = "95x210" | "100x215" | "a5" | "custom";
+export type CdPrintSize =
+  | "cd-50x124"
+  | "cd-54x124"
+  | "cd-60x124"
+  | "cd-54x114"
+  | "cd-50x110"
+  | "cd-60x118"
+  | "custom";
 export type CdFoldMode = "trifold" | "bifold";
 export type CoverShadowStyle = "none" | "soft" | "deep";
 export type SpineDisplayMode = "classic" | "solid";
@@ -126,6 +133,10 @@ export interface VinylCardData {
   printSize: PrintSize;
   cardFormat?: "lp" | "cd";
   cdPrintSize?: CdPrintSize;
+  customLpWidthMm?: number;
+  customLpFrontHeightMm?: number;
+  customCdWidthMm?: number;
+  customCdFrontHeightMm?: number;
   cdFoldMode?: CdFoldMode;
   cdSpineThickness?: number;
   lpSpineThickness?: number;
@@ -144,6 +155,7 @@ export interface VinylCardData {
   moreAlbumsRadius?: number;
   coverShadow: number | CoverShadowStyle;
   showCropMarks: boolean;
+  communitySourceId?: string;
   updatedAt: number;
 }
 
@@ -385,6 +397,65 @@ export const PAPER_STOCK_OPTIONS: Record<
   },
 };
 
+export const A4_MAX_HEIGHT_MM = 297;
+export const A4_MIN_MARGIN_MM = 5; // 0.5 cm
+export const MAX_CARD_TOTAL_HEIGHT_MM = A4_MAX_HEIGHT_MM - A4_MIN_MARGIN_MM; // 292 mm
+
+export const LP_CUSTOM_SIZE_BOUNDS = {
+  minWidthMm: 55,
+  maxWidthMm: 130,
+  minFrontHeightMm: 110,
+  defaultWidthMm: 80,
+  defaultFrontHeightMm: 188,
+} as const;
+
+export const CD_CUSTOM_SIZE_BOUNDS = {
+  minWidthMm: 40,
+  maxWidthMm: 105,
+  minFrontHeightMm: 85,
+  defaultWidthMm: 50,
+  defaultFrontHeightMm: 124,
+} as const;
+
+export function clampCustomCardDimensions(
+  isCd: boolean,
+  rawWidthMm: number | undefined,
+  rawFrontHeightMm: number | undefined,
+  spineHeightMm: number
+): { widthMm: number; frontHeightMm: number; backHeightMm: number } {
+  const bounds = isCd ? CD_CUSTOM_SIZE_BOUNDS : LP_CUSTOM_SIZE_BOUNDS;
+  const safeSpine = Math.max(0, Number.isFinite(spineHeightMm) ? spineHeightMm : 0);
+  const maxAllowedWidth = Math.min(
+    bounds.maxWidthMm,
+    Math.max(
+      bounds.minWidthMm,
+      MAX_CARD_TOTAL_HEIGHT_MM - safeSpine - bounds.minFrontHeightMm
+    )
+  );
+  const wRaw =
+    typeof rawWidthMm === "number" && Number.isFinite(rawWidthMm)
+      ? rawWidthMm
+      : bounds.defaultWidthMm;
+  const widthMm = Math.max(
+    bounds.minWidthMm,
+    Math.min(maxAllowedWidth, Math.round(wRaw * 2) / 2)
+  );
+  const backHeightMm = widthMm;
+  const maxAllowedFront = Math.max(
+    bounds.minFrontHeightMm,
+    MAX_CARD_TOTAL_HEIGHT_MM - safeSpine - backHeightMm
+  );
+  const hRaw =
+    typeof rawFrontHeightMm === "number" && Number.isFinite(rawFrontHeightMm)
+      ? rawFrontHeightMm
+      : bounds.defaultFrontHeightMm;
+  const frontHeightMm = Math.max(
+    bounds.minFrontHeightMm,
+    Math.min(maxAllowedFront, Math.round(hRaw * 2) / 2)
+  );
+  return { widthMm, frontHeightMm, backHeightMm };
+}
+
 export const PRINT_SIZE_OPTIONS: Record<
   PrintSize,
   {
@@ -432,6 +503,17 @@ export const PRINT_SIZE_OPTIONS: Record<
     backHeightPxPreview: 403,
     heightPxPreview: 883,
   },
+  custom: {
+    label: "自定义尺寸（自由设置主卡宽高 · 适配 A4）",
+    widthMm: 80,
+    frontHeightMm: 188,
+    backHeightMm: 80,
+    fixedHeightMm: 188,
+    widthPxPreview: 384,
+    frontHeightPxPreview: 902,
+    backHeightPxPreview: 384,
+    heightPxPreview: 902,
+  },
 };
 
 export const CD_PRINT_SIZE_OPTIONS: Record<
@@ -446,8 +528,35 @@ export const CD_PRINT_SIZE_OPTIONS: Record<
     backHeightPxPreview: number;
   }
 > = {
+  "cd-50x124": {
+    label: "50 × 124 mm（标准 CD 书签卡 · 默认推荐）",
+    widthMm: 50,
+    frontHeightMm: 124,
+    backHeightMm: 50,
+    widthPxPreview: 240,
+    frontHeightPxPreview: 595,
+    backHeightPxPreview: 240,
+  },
+  "cd-54x124": {
+    label: "54 × 124 mm（加高标准 CD 书签卡）",
+    widthMm: 54,
+    frontHeightMm: 124,
+    backHeightMm: 54,
+    widthPxPreview: 259,
+    frontHeightPxPreview: 595,
+    backHeightPxPreview: 259,
+  },
+  "cd-60x124": {
+    label: "60 × 124 mm（宽幅高版 CD 典藏卡）",
+    widthMm: 60,
+    frontHeightMm: 124,
+    backHeightMm: 60,
+    widthPxPreview: 288,
+    frontHeightPxPreview: 595,
+    backHeightPxPreview: 288,
+  },
   "cd-54x114": {
-    label: "54 × 114 mm（标准 CD 迷你卡 · 适配胶盒封面）",
+    label: "54 × 114 mm（紧凑 CD 迷你卡 · 适配胶盒封面）",
     widthMm: 54,
     frontHeightMm: 114,
     backHeightMm: 54,
@@ -472,6 +581,15 @@ export const CD_PRINT_SIZE_OPTIONS: Record<
     widthPxPreview: 288,
     frontHeightPxPreview: 566,
     backHeightPxPreview: 288,
+  },
+  custom: {
+    label: "自定义尺寸（自由设置主卡宽高 · 适配 A4）",
+    widthMm: 50,
+    frontHeightMm: 124,
+    backHeightMm: 50,
+    widthPxPreview: 240,
+    frontHeightPxPreview: 595,
+    backHeightPxPreview: 240,
   },
 };
 
@@ -531,12 +649,32 @@ export function getEffectiveCardDimensions(card: VinylCardData): {
   spineHeightPxPreview: number;
 } {
   if (card.cardFormat === "cd") {
-    const cdSpec =
-      CD_PRINT_SIZE_OPTIONS[card.cdPrintSize ?? "cd-54x114"] ??
-      CD_PRINT_SIZE_OPTIONS["cd-54x114"];
     const spineHeightMm = resolveCdSpineThicknessMm(card);
     const isTrifold = spineHeightMm > 0;
     const spineHeightPxPreview = Math.round(spineHeightMm * 4.8);
+    if (card.cdPrintSize === "custom") {
+      const customDims = clampCustomCardDimensions(
+        true,
+        card.customCdWidthMm,
+        card.customCdFrontHeightMm,
+        spineHeightMm
+      );
+      return {
+        isCd: true,
+        isTrifold,
+        widthMm: customDims.widthMm,
+        frontHeightMm: customDims.frontHeightMm,
+        backHeightMm: customDims.backHeightMm,
+        spineHeightMm,
+        widthPxPreview: Math.round(customDims.widthMm * 4.8),
+        frontHeightPxPreview: Math.round(customDims.frontHeightMm * 4.8),
+        backHeightPxPreview: Math.round(customDims.backHeightMm * 4.8),
+        spineHeightPxPreview,
+      };
+    }
+    const cdSpec =
+      CD_PRINT_SIZE_OPTIONS[card.cdPrintSize ?? "cd-50x124"] ??
+      CD_PRINT_SIZE_OPTIONS["cd-50x124"];
     return {
       isCd: true,
       isTrifold,
@@ -551,10 +689,30 @@ export function getEffectiveCardDimensions(card: VinylCardData): {
     };
   }
 
-  const lpSpec = PRINT_SIZE_OPTIONS[card.printSize] ?? PRINT_SIZE_OPTIONS["95x210"];
   const spineHeightMm = resolveLpSpineThicknessMm(card);
   const isTrifold = spineHeightMm > 0;
   const spineHeightPxPreview = Math.round(spineHeightMm * 4.8);
+  if (card.printSize === "custom") {
+    const customDims = clampCustomCardDimensions(
+      false,
+      card.customLpWidthMm,
+      card.customLpFrontHeightMm,
+      spineHeightMm
+    );
+    return {
+      isCd: false,
+      isTrifold,
+      widthMm: customDims.widthMm,
+      frontHeightMm: customDims.frontHeightMm,
+      backHeightMm: customDims.backHeightMm,
+      spineHeightMm,
+      widthPxPreview: Math.round(customDims.widthMm * 4.8),
+      frontHeightPxPreview: Math.round(customDims.frontHeightMm * 4.8),
+      backHeightPxPreview: Math.round(customDims.backHeightMm * 4.8),
+      spineHeightPxPreview,
+    };
+  }
+  const lpSpec = PRINT_SIZE_OPTIONS[card.printSize] ?? PRINT_SIZE_OPTIONS["95x210"];
   return {
     isCd: false,
     isTrifold,
@@ -787,7 +945,7 @@ export const BLANK_CD_CARD: VinylCardData = {
   paperStock: "crisp-white",
   printSize: "95x210",
   cardFormat: "cd",
-  cdPrintSize: "cd-54x114",
+  cdPrintSize: "cd-50x124",
   cdFoldMode: "trifold",
   cdSpineThickness: 10,
   lpSpineThickness: 0,

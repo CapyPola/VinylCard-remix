@@ -10,7 +10,6 @@ import {
   normalizeCdModuleOrder,
   normalizeLpModuleOrder,
   PAPER_STOCK_OPTIONS,
-  PRINT_SIZE_OPTIONS,
   resolveCoverArtCreditDisplay,
   resolveCoverRadiusPct,
   resolveModuleFontFamily,
@@ -25,7 +24,6 @@ import {
   getCachedCoverColor,
   resolveCoverDominantColor,
 } from "../utils/coverColor";
-import { MoreAlbumsFluidGrid } from "./MoreAlbumsFluidGrid";
 
 export type VinylCardViewMode = "unfolded" | "front" | "back" | "spine";
 
@@ -86,7 +84,6 @@ export const VinylCard: React.FC<VinylCardProps> = ({
   className = "",
 }) => {
   const stock = PAPER_STOCK_OPTIONS[card.paperStock] ?? PAPER_STOCK_OPTIONS["crisp-white"];
-  const sizeSpec = PRINT_SIZE_OPTIONS[card.printSize] ?? PRINT_SIZE_OPTIONS["95x210"];
   const dims = getEffectiveCardDimensions(card);
   const shadowSpec = getCoverShadowSpec(card.coverShadow);
   const imgSrc = resolveDisplayCoverUrl(card.coverUrl);
@@ -98,32 +95,6 @@ export const VinylCard: React.FC<VinylCardProps> = ({
   const visibleCdModules = cdModules.filter((modId) => isCdModuleVisible(card, modId));
   const lpModules = normalizeLpModuleOrder(card.lpModuleOrder);
   const visibleLpModules = lpModules.filter((modId) => isLpModuleVisible(card, modId));
-
-  const swapVisibleMoreAlbums = (
-    field: "cdMoreAlbums" | "lpMoreAlbums",
-    fromVisibleIdx: number,
-    toVisibleIdx: number
-  ) => {
-    if (fromVisibleIdx === toVisibleIdx || !onChange) return;
-    onChange((prev) => {
-      const current = [...(prev[field] ?? [])];
-      const nonEmptyIndices = current
-        .map((u, idx) => (u.trim().length > 0 ? idx : -1))
-        .filter((idx) => idx !== -1)
-        .slice(0, 8);
-      const realFrom = nonEmptyIndices[fromVisibleIdx];
-      const realTo = nonEmptyIndices[toVisibleIdx];
-      if (realFrom === undefined || realTo === undefined) return prev;
-      const tmp = current[realFrom];
-      current[realFrom] = current[realTo];
-      current[realTo] = tmp;
-      return {
-        ...prev,
-        [field]: current,
-        updatedAt: Date.now(),
-      };
-    });
-  };
 
   const [autoBarColor, setAutoBarColor] = useState<string>(() =>
     imgSrc ? getCachedCoverColor(imgSrc) ?? "#C8C1B4" : "#C8C1B4"
@@ -254,7 +225,7 @@ export const VinylCard: React.FC<VinylCardProps> = ({
     <div
       className="flex w-full shrink-0 flex-col px-[18px]"
       style={{
-        height: `${sizeSpec.backHeightPxPreview}px`,
+        height: `${dims.backHeightPxPreview}px`,
         fontFamily: backFont,
       }}
     >
@@ -366,7 +337,7 @@ export const VinylCard: React.FC<VinylCardProps> = ({
     <div
       className="flex w-full shrink-0 flex-col px-[18px] pt-0 pb-[14px]"
       style={{
-        height: `${sizeSpec.frontHeightPxPreview}px`,
+        height: `${dims.frontHeightPxPreview}px`,
       }}
     >
       <div
@@ -726,39 +697,28 @@ export const VinylCard: React.FC<VinylCardProps> = ({
                       >
                         更多专辑
                       </div>
-                      {canReorderLpModules ? (
-                        <MoreAlbumsFluidGrid
-                          albums={displayAlbums}
-                          mode="preview"
-                          radiusPct={moreAlbumsRadiusPct}
-                          gridGapClass="gap-[6px]"
-                          onSwap={(fromIdx, toIdx) =>
-                            swapVisibleMoreAlbums("lpMoreAlbums", fromIdx, toIdx)
-                          }
-                        />
-                      ) : (
-                        <div className="grid grid-cols-4 gap-[6px]">
-                          {displayAlbums.map((albumUrl, idx) => {
-                            const thumb = resolveDisplayCoverUrl(albumUrl);
-                            return (
-                              <div
-                                key={idx}
-                                style={{ borderRadius: `${moreAlbumsRadiusPct}%` }}
-                                className="aspect-square overflow-hidden border border-black/10 bg-black/5"
-                              >
-                                {thumb && (
-                                  <img
-                                    src={thumb}
-                                    alt={`Other album ${idx + 1}`}
-                                    className="h-full w-full object-cover select-none"
-                                    referrerPolicy="no-referrer"
-                                  />
-                                )}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
+                      <div className="grid grid-cols-4 gap-[6px]">
+                        {displayAlbums.map((albumUrl, idx) => {
+                          const thumb = resolveDisplayCoverUrl(albumUrl);
+                          return (
+                            <div
+                              key={idx}
+                              style={{ borderRadius: `${moreAlbumsRadiusPct}%` }}
+                              className="aspect-square overflow-hidden border border-black/10 bg-black/5"
+                            >
+                              {thumb && (
+                                <img
+                                  src={thumb}
+                                  alt={`Other album ${idx + 1}`}
+                                  draggable={false}
+                                  className="pointer-events-none h-full w-full object-cover select-none"
+                                  referrerPolicy="no-referrer"
+                                />
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
                     {dividerEl}
                   </div>
@@ -1193,39 +1153,28 @@ export const VinylCard: React.FC<VinylCardProps> = ({
                 >
                   更多专辑
                 </div>
-                {canReorderCdModules ? (
-                  <MoreAlbumsFluidGrid
-                    albums={displayAlbums}
-                    mode="preview"
-                    radiusPct={moreAlbumsRadiusPct}
-                    gridGapClass="gap-1"
-                    onSwap={(fromIdx, toIdx) =>
-                      swapVisibleMoreAlbums("cdMoreAlbums", fromIdx, toIdx)
-                    }
-                  />
-                ) : (
-                  <div className="grid grid-cols-4 gap-1">
-                    {displayAlbums.map((albumUrl, idx) => {
-                      const thumb = resolveDisplayCoverUrl(albumUrl);
-                      return (
-                        <div
-                          key={idx}
-                          style={{ borderRadius: `${moreAlbumsRadiusPct}%` }}
-                          className="aspect-square overflow-hidden border border-black/10 bg-black/5"
-                        >
-                          {thumb && (
-                            <img
-                              src={thumb}
-                              alt={`Other album ${idx + 1}`}
-                              className="h-full w-full object-cover select-none"
-                              referrerPolicy="no-referrer"
-                            />
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
+                <div className="grid grid-cols-4 gap-1">
+                  {displayAlbums.map((albumUrl, idx) => {
+                    const thumb = resolveDisplayCoverUrl(albumUrl);
+                    return (
+                      <div
+                        key={idx}
+                        style={{ borderRadius: `${moreAlbumsRadiusPct}%` }}
+                        className="aspect-square overflow-hidden border border-black/10 bg-black/5"
+                      >
+                        {thumb && (
+                          <img
+                            src={thumb}
+                            alt={`Other album ${idx + 1}`}
+                            draggable={false}
+                            className="pointer-events-none h-full w-full object-cover select-none"
+                            referrerPolicy="no-referrer"
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
               {dividerEl}
             </div>

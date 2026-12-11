@@ -166,14 +166,38 @@ function sanitizeImportedCard(raw: Partial<VinylCardData>): VinylCardData {
         ? raw.paperStock
         : "crisp-white",
     printSize:
-      raw.printSize === "100x215" || raw.printSize === "a5"
+      raw.printSize === "100x215" ||
+      raw.printSize === "a5" ||
+      raw.printSize === "custom"
         ? raw.printSize
         : "95x210",
     cardFormat: raw.cardFormat === "cd" ? "cd" : "lp",
     cdPrintSize:
-      raw.cdPrintSize === "cd-50x110" || raw.cdPrintSize === "cd-60x118"
+      raw.cdPrintSize === "cd-50x124" ||
+      raw.cdPrintSize === "cd-54x124" ||
+      raw.cdPrintSize === "cd-60x124" ||
+      raw.cdPrintSize === "cd-54x114" ||
+      raw.cdPrintSize === "cd-50x110" ||
+      raw.cdPrintSize === "cd-60x118" ||
+      raw.cdPrintSize === "custom"
         ? raw.cdPrintSize
-        : "cd-54x114",
+        : "cd-50x124",
+    customLpWidthMm:
+      typeof raw.customLpWidthMm === "number" && Number.isFinite(raw.customLpWidthMm)
+        ? raw.customLpWidthMm
+        : undefined,
+    customLpFrontHeightMm:
+      typeof raw.customLpFrontHeightMm === "number" && Number.isFinite(raw.customLpFrontHeightMm)
+        ? raw.customLpFrontHeightMm
+        : undefined,
+    customCdWidthMm:
+      typeof raw.customCdWidthMm === "number" && Number.isFinite(raw.customCdWidthMm)
+        ? raw.customCdWidthMm
+        : undefined,
+    customCdFrontHeightMm:
+      typeof raw.customCdFrontHeightMm === "number" && Number.isFinite(raw.customCdFrontHeightMm)
+        ? raw.customCdFrontHeightMm
+        : undefined,
     cdFoldMode: "trifold",
     cdSpineThickness:
       typeof raw.cdSpineThickness === "number" && Number.isFinite(raw.cdSpineThickness)

@@ -1,6 +1,257 @@
-import React, { useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as Select from "@radix-ui/react-select";
+import { AnimatePresence, motion } from "motion/react";
 import { Check, ChevronDown } from "lucide-react";
+
+export interface FluidMenuListProps {
+  open: boolean;
+  itemCount: number;
+  className?: string;
+  children: (
+    registerItem: (index: number) => {
+      ref: (el: HTMLDivElement | null) => void;
+      onPointerEnter: () => void;
+      onPointerMove: () => void;
+      onFocus: () => void;
+    }
+  ) => React.ReactNode;
+}
+
+interface MenuItemRect {
+  top: number;
+  height: number;
+}
+
+/**
+ * Renders a dropdown item list with a sticky gooey fluid hover pill (#am-fluid-gooey)
+ * that stretches viscously when sliding between options and settles crisply at rest.
+ */
+export const FluidMenuList: React.FC<FluidMenuListProps> = ({
+  open,
+  itemCount,
+  className = "",
+  children,
+}) => {
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const itemRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const [rects, setRects] = useState<MenuItemRect[]>([]);
+  const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
+  const [isFluidActive, setIsFluidActive] = useState(false);
+
+  const prevHoveredRef = useRef<number | null>(null);
+  const settleTimerRef = useRef<number | null>(null);
+  const lastRectRef = useRef<MenuItemRect | null>(null);
+
+  useEffect(() => {
+    if (!open) {
+      setHoveredIndex(null);
+      setIsFluidActive(false);
+      prevHoveredRef.current = null;
+      lastRectRef.current = null;
+      if (settleTimerRef.current) {
+        window.clearTimeout(settleTimerRef.current);
+        settleTimerRef.current = null;
+      }
+    }
+  }, [open]);
+
+  useEffect(() => {
+    const prev = prevHoveredRef.current;
+    if (prev !== hoveredIndex) {
+      prevHoveredRef.current = hoveredIndex;
+      if (settleTimerRef.current) {
+        window.clearTimeout(settleTimerRef.current);
+        settleTimerRef.current = null;
+      }
+      if (prev !== null && hoveredIndex !== null) {
+        setIsFluidActive(true);
+        settleTimerRef.current = window.setTimeout(() => {
+          setIsFluidActive(false);
+          settleTimerRef.current = null;
+        }, 400);
+      } else {
+        setIsFluidActive(false);
+      }
+    }
+  }, [hoveredIndex]);
+
+  useEffect(() => {
+    return () => {
+      if (settleTimerRef.current) {
+        window.clearTimeout(settleTimerRef.current);
+      }
+    };
+  }, []);
+
+  const measure = () => {
+    const next: MenuItemRect[] = Array.from({ length: itemCount }, (_, idx) => {
+      const el = itemRefs.current[idx];
+      if (!el) return { top: 0, height: 0 };
+      return {
+        top: el.offsetTop,
+        height: el.offsetHeight,
+      };
+    });
+    setRects((prev) => {
+      if (
+        prev.length === next.length &&
+        prev.every(
+          (r, i) =>
+            Math.abs(r.top - next[i].top) < 0.5 &&
+            Math.abs(r.height - next[i].height) < 0.5
+        )
+      ) {
+        return prev;
+      }
+      return next;
+    });
+  };
+
+  useLayoutEffect(() => {
+    if (open) measure();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, itemCount]);
+
+  useEffect(() => {
+    if (!open) return;
+    const listEl = listRef.current;
+    if (!listEl || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => measure());
+    ro.observe(listEl);
+    itemRefs.current.forEach((el) => {
+      if (el) ro.observe(el);
+    });
+    return () => ro.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, itemCount]);
+
+  const activeRect =
+    hoveredIndex !== null && rects[hoveredIndex]?.height > 0
+      ? rects[hoveredIndex]
+      : null;
+  if (activeRect) {
+    lastRectRef.current = activeRect;
+  }
+  const displayRect = activeRect ?? lastRectRef.current;
+  const showHoverPill = Boolean(activeRect);
+
+  const registerItem = (index: number) => ({
+    ref: (el: HTMLDivElement | null) => {
+      itemRefs.current[index] = el;
+    },
+    onPointerEnter: () => {
+      setHoveredIndex(index);
+    },
+    onPointerMove: () => {
+      setHoveredIndex((prev) => (prev === index ? prev : index));
+    },
+    onFocus: () => {
+      setHoveredIndex(index);
+    },
+  });
+
+  return (
+    <div
+      ref={listRef}
+      onPointerLeave={() => setHoveredIndex(null)}
+      className={`relative space-y-0.5 ${className}`}
+    >
+      <AnimatePresence>
+        {showHoverPill && displayRect && (
+          <motion.div
+            key="fluid-menu-hover-pill"
+            aria-hidden="true"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0, transition: { duration: 0.12, ease: "easeOut" } }}
+            transition={{ duration: 0.12, ease: "easeOut" }}
+            className="pointer-events-none absolute inset-0 z-0"
+          >
+            {/* Viscous Gooey Metaball Layer (renders opaque shapes into #am-fluid-gooey, composited softly at 8.5%/13% opacity) */}
+            <div
+              className="pointer-events-none absolute inset-0 transition-opacity duration-150"
+              style={{
+                opacity: isFluidActive ? 1 : 0,
+              }}
+            >
+              <div
+                className="h-full w-full opacity-[0.085] dark:opacity-[0.14]"
+                style={{
+                  filter: "url(#am-fluid-gooey)",
+                  transform: "translateZ(0)",
+                }}
+              >
+                {/* Leading agile droplet */}
+                <motion.div
+                  initial={false}
+                  animate={{
+                    y: displayRect.top,
+                    height: displayRect.height,
+                  }}
+                  transition={{
+                    y: { type: "spring", stiffness: 460, damping: 28, mass: 0.5 },
+                    height: { type: "spring", stiffness: 440, damping: 28, mass: 0.55 },
+                  }}
+                  style={{ willChange: "transform, height" }}
+                  className="absolute right-0 left-0 top-0 rounded-[10px] bg-[#1D1D1F] dark:bg-white"
+                />
+
+                {/* Mid elastic waist bridge */}
+                <motion.div
+                  initial={false}
+                  animate={{
+                    y: displayRect.top,
+                    height: displayRect.height,
+                  }}
+                  transition={{
+                    y: { type: "spring", stiffness: 315, damping: 23, mass: 0.72 },
+                    height: { type: "spring", stiffness: 305, damping: 23, mass: 0.75 },
+                  }}
+                  style={{ willChange: "transform, height" }}
+                  className="absolute right-[4px] left-[4px] top-0 rounded-[10px] bg-[#1D1D1F] dark:bg-white"
+                />
+
+                {/* Trailing viscous tail droplet */}
+                <motion.div
+                  initial={false}
+                  animate={{
+                    y: displayRect.top + displayRect.height * 0.08,
+                    height: Math.max(12, displayRect.height * 0.84),
+                  }}
+                  transition={{
+                    y: { type: "spring", stiffness: 220, damping: 21, mass: 0.9 },
+                    height: { type: "spring", stiffness: 235, damping: 22, mass: 0.88 },
+                  }}
+                  style={{ willChange: "transform, height" }}
+                  className="absolute right-[8px] left-[8px] top-0 rounded-[10px] bg-[#1D1D1F] dark:bg-white"
+                />
+              </div>
+            </div>
+
+            {/* Crisp settled highlight pill */}
+            <motion.div
+              initial={false}
+              animate={{
+                y: displayRect.top,
+                height: displayRect.height,
+                opacity: isFluidActive ? 0 : 1,
+              }}
+              transition={{
+                y: { type: "spring", stiffness: 460, damping: 28, mass: 0.5 },
+                height: { type: "spring", stiffness: 440, damping: 28, mass: 0.55 },
+                opacity: { duration: isFluidActive ? 0.04 : 0.14, ease: "easeOut" },
+              }}
+              style={{ willChange: "transform, height, opacity" }}
+              className="pointer-events-none absolute right-0 left-0 top-0 rounded-[10px] bg-black/[0.075] dark:bg-white/[0.12]"
+            />
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {children(registerItem)}
+    </div>
+  );
+};
 
 export interface AppleGlassSelectOption<T extends string | number = string> {
   value: T;
@@ -15,8 +266,9 @@ interface AppleGlassSelectProps<T extends string | number> {
   options: Array<AppleGlassSelectOption<T>>;
   onChange: (value: T) => void;
   ariaLabel?: string;
-  size?: "sm" | "md";
+  size?: "xs" | "sm" | "md";
   menuPlacement?: "bottom" | "top";
+  triggerVariant?: "input" | "transparent";
   className?: string;
 }
 
@@ -27,10 +279,12 @@ export function AppleGlassSelect<T extends string | number>({
   ariaLabel,
   size = "md",
   menuPlacement = "bottom",
+  triggerVariant = "input",
   className = "",
 }: AppleGlassSelectProps<T>) {
   const [open, setOpen] = useState(false);
   const selected = options.find((opt) => opt.value === value) ?? options[0];
+  const isTransparentTrigger = triggerVariant === "transparent";
 
   return (
     <div className={`relative ${className}`}>
@@ -48,15 +302,25 @@ export function AppleGlassSelect<T extends string | number>({
         <Select.Trigger
           type="button"
           aria-label={ariaLabel}
-          style={{
-            backdropFilter: "blur(32px) saturate(200%)",
-            WebkitBackdropFilter: "blur(32px) saturate(200%)",
-          }}
-          className={`group am-glass-input flex w-full items-center justify-between gap-2 overflow-hidden text-left outline-none ${
-            size === "sm"
-              ? "rounded-xl px-3 py-1.5 text-xs font-medium"
-              : "rounded-xl px-3.5 py-2 text-sm font-medium"
-          } data-[state=open]:border-black/35 data-[state=open]:bg-white/85 dark:data-[state=open]:border-white/40 dark:data-[state=open]:bg-white/15`}
+          style={
+            isTransparentTrigger
+              ? undefined
+              : {
+                  backdropFilter: "blur(32px) saturate(200%)",
+                  WebkitBackdropFilter: "blur(32px) saturate(200%)",
+                }
+          }
+          className={`group flex w-full items-center justify-between gap-1.5 overflow-hidden text-left outline-none ${
+            isTransparentTrigger
+              ? "am-glass-btn data-[state=open]:bg-black/[0.06] dark:data-[state=open]:bg-white/[0.1]"
+              : "am-glass-input data-[state=open]:border-black/35 data-[state=open]:bg-white/85 dark:data-[state=open]:border-white/40 dark:data-[state=open]:bg-white/15"
+          } ${
+            size === "xs"
+              ? "h-7 rounded-lg px-2.5 text-[11px] font-medium"
+              : size === "sm"
+                ? "h-8 rounded-xl px-3 text-xs font-medium"
+                : "rounded-xl px-3.5 py-2 text-sm font-medium"
+          }`}
         >
           <div className="min-w-0 flex-1 truncate">
             <Select.Value asChild>
@@ -66,73 +330,104 @@ export function AppleGlassSelect<T extends string | number>({
             </Select.Value>
           </div>
           <Select.Icon asChild>
-            <ChevronDown className="h-4 w-4 shrink-0 text-[#6E6E73] transition-transform duration-150 group-data-[state=open]:rotate-180 group-data-[state=open]:text-[#1D1D1F] dark:text-[#98989D] dark:group-data-[state=open]:text-[#F5F5F7]" />
+            <ChevronDown
+              className={`shrink-0 text-[#6E6E73] transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] group-data-[state=open]:rotate-180 group-data-[state=open]:text-[#1D1D1F] dark:text-[#98989D] dark:group-data-[state=open]:text-[#F5F5F7] ${
+                size === "xs" ? "h-3.5 w-3.5" : "h-4 w-4"
+              }`}
+            />
           </Select.Icon>
         </Select.Trigger>
 
-        <Select.Portal>
-          <Select.Content
-            position="popper"
-            side={menuPlacement}
-            sideOffset={8}
-            align="start"
-            collisionPadding={8}
-            style={{
-              minWidth: "max(var(--radix-select-trigger-width), 210px)",
-              maxWidth: "calc(100vw - 16px)",
-              zIndex: 9990,
-              backdropFilter: "blur(60px) saturate(220%)",
-              WebkitBackdropFilter: "blur(60px) saturate(220%)",
-            }}
-            className="am-glass-dropdown backdrop-blur-[60px] backdrop-saturate-[220%] rounded-2xl p-2 outline-none"
-          >
-            <Select.Viewport className="no-scrollbar overflow-visible">
-              {options.map((opt, idx) => (
-                <React.Fragment key={String(opt.value)}>
-                  {idx > 0 && (
-                    <Select.Separator
-                      aria-hidden="true"
-                      className="mx-3 my-1 h-px bg-black/[0.07] dark:bg-white/[0.09]"
-                    />
-                  )}
-                  <Select.Item
-                    value={String(opt.value)}
-                    className="relative flex w-full cursor-pointer select-none items-center justify-between gap-2.5 rounded-[10px] px-3 py-2.5 text-left outline-none transition-colors data-[highlighted]:bg-black/[0.05] data-[state=checked]:bg-black/[0.08] dark:data-[highlighted]:bg-white/[0.08] dark:data-[state=checked]:bg-white/[0.14]"
-                  >
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      {opt.swatchHex && (
-                        <span
-                          className="h-3.5 w-3.5 shrink-0 rounded-full border border-black/15 dark:border-white/25"
-                          style={{ backgroundColor: opt.swatchHex }}
-                        />
-                      )}
-                      <div className="min-w-0">
-                        <div
-                          className="truncate text-xs font-medium text-[#1D1D1F] dark:text-[#F5F5F7]"
-                          style={
-                            opt.fontFamily
-                              ? { fontFamily: opt.fontFamily }
-                              : undefined
-                          }
-                        >
-                          <Select.ItemText>{opt.label}</Select.ItemText>
-                        </div>
-                        {opt.description && (
-                          <div className="mt-0.5 truncate text-[10.5px] text-[#6E6E73] dark:text-[#98989D]">
-                            {opt.description}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                    <Select.ItemIndicator className="shrink-0 text-[#1D1D1F] dark:text-[#F5F5F7]">
-                      <Check className="h-3.5 w-3.5" />
-                    </Select.ItemIndicator>
-                  </Select.Item>
-                </React.Fragment>
-              ))}
-            </Select.Viewport>
-          </Select.Content>
-        </Select.Portal>
+        <AnimatePresence>
+          {open && (
+            <Select.Portal forceMount>
+              <Select.Content
+                forceMount
+                position="popper"
+                side={menuPlacement}
+                sideOffset={8}
+                align="start"
+                collisionPadding={8}
+                style={{ zIndex: 9990 }}
+                className="outline-none"
+              >
+                <motion.div
+                  initial={{
+                    opacity: 0,
+                    scale: 0.94,
+                    y: menuPlacement === "top" ? 6 : -6,
+                  }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  exit={{
+                    opacity: 0,
+                    scale: 0.95,
+                    y: menuPlacement === "top" ? 4 : -4,
+                    transition: { duration: 0.14, ease: [0.32, 0.72, 0, 1] },
+                  }}
+                  transition={{
+                    opacity: { duration: 0.16, ease: [0.16, 1, 0.3, 1] },
+                    scale: { type: "spring", stiffness: 460, damping: 32, mass: 0.6 },
+                    y: { type: "spring", stiffness: 460, damping: 32, mass: 0.6 },
+                  }}
+                  style={{
+                    transformOrigin:
+                      menuPlacement === "top" ? "bottom center" : "top center",
+                    minWidth: "max(var(--radix-select-trigger-width), 210px)",
+                    maxWidth: "calc(100vw - 16px)",
+                    pointerEvents: open ? "auto" : "none",
+                    backdropFilter: "blur(60px) saturate(220%)",
+                    WebkitBackdropFilter: "blur(60px) saturate(220%)",
+                  }}
+                  className="am-glass-dropdown backdrop-blur-[60px] backdrop-saturate-[220%] rounded-2xl p-2 outline-none"
+                >
+                  <Select.Viewport className="no-scrollbar max-h-[320px] overflow-y-auto">
+                    <FluidMenuList open={open} itemCount={options.length}>
+                      {(registerItem) =>
+                        options.map((opt, idx) => (
+                          <Select.Item
+                            key={String(opt.value)}
+                            value={String(opt.value)}
+                            {...registerItem(idx)}
+                            className="relative z-10 flex w-full cursor-pointer select-none items-center justify-between gap-2.5 rounded-[10px] px-3 py-2.5 text-left outline-none transition-colors data-[state=checked]:bg-black/[0.06] dark:data-[state=checked]:bg-white/[0.11]"
+                          >
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              {opt.swatchHex && (
+                                <span
+                                  className="h-3.5 w-3.5 shrink-0 rounded-full border border-black/15 dark:border-white/25"
+                                  style={{ backgroundColor: opt.swatchHex }}
+                                />
+                              )}
+                              <div className="min-w-0">
+                                <div
+                                  className="truncate text-xs font-medium text-[#1D1D1F] dark:text-[#F5F5F7]"
+                                  style={
+                                    opt.fontFamily
+                                      ? { fontFamily: opt.fontFamily }
+                                      : undefined
+                                  }
+                                >
+                                  <Select.ItemText>{opt.label}</Select.ItemText>
+                                </div>
+                                {opt.description && (
+                                  <div className="mt-0.5 truncate text-[10.5px] text-[#6E6E73] dark:text-[#98989D]">
+                                    {opt.description}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                            <Select.ItemIndicator className="shrink-0 text-[#1D1D1F] dark:text-[#F5F5F7]">
+                              <Check className="h-3.5 w-3.5" />
+                            </Select.ItemIndicator>
+                          </Select.Item>
+                        ))
+                      }
+                    </FluidMenuList>
+                  </Select.Viewport>
+                </motion.div>
+              </Select.Content>
+            </Select.Portal>
+          )}
+        </AnimatePresence>
       </Select.Root>
     </div>
   );

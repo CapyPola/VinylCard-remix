@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from "motion/react";
 import {
   BookmarkPlus,
   Check,
+  Compass,
   Disc,
   Disc3,
   Download,
@@ -50,6 +51,7 @@ import { VinylCard3DViewer } from "./components/VinylCard3DViewer";
 import { CoverUploadPanel } from "./components/CoverUploadPanel";
 import { CardEditorPanel } from "./components/CardEditorPanel";
 import { SavedArchivePanel } from "./components/SavedArchivePanel";
+import { CommunityGalleryPanel } from "./components/CommunityGalleryPanel";
 import { PrintSheetModal } from "./components/PrintSheetModal";
 import {
   exportA4SheetToLosslessPng,
@@ -76,8 +78,10 @@ import {
 import { CustomCursor } from "./components/CustomCursor";
 import { FluidSegmentedControl } from "./components/FluidSegmentedControl";
 import { ZoomControlDock, type ZoomCameraPreset } from "./components/ZoomControlDock";
+import { TutorialModal } from "./components/TutorialModal";
+import { OnboardingTourOverlay } from "./components/OnboardingTourOverlay";
 
-type StudioTab = "edit" | "cover" | "archive";
+type StudioTab = "edit" | "cover" | "archive" | "community";
 
 interface ResolvedLinkPayload {
   source?: string;
@@ -110,7 +114,7 @@ function normalizeCard(c: VinylCardData): VinylCardData {
   return {
     ...c,
     cardFormat: format,
-    cdPrintSize: c.cdPrintSize ?? "cd-54x114",
+    cdPrintSize: c.cdPrintSize ?? "cd-50x124",
     cdFoldMode: "trifold",
     cdSpineThickness: c.cdSpineThickness ?? 10,
     lpSpineThickness: clampLpSpineThicknessMm(c.lpSpineThickness),
@@ -251,6 +255,12 @@ export default function App() {
   }, []);
 
   const [activeTab, setActiveTab] = useState<StudioTab>("edit");
+  const [hasVisitedCommunity, setHasVisitedCommunity] = useState(false);
+  useEffect(() => {
+    if (activeTab === "community") {
+      setHasVisitedCommunity(true);
+    }
+  }, [activeTab]);
   const [studioFormat, setStudioFormatState] = useState<"lp" | "cd">(
     () => initialSyncCacheRef.current?.activeFormat ?? "lp"
   );
@@ -300,6 +310,9 @@ export default function App() {
   }, []);
 
   const [printOpen, setPrintOpen] = useState(false);
+  const [tutorialOpen, setTutorialOpen] = useState(false);
+  const [tourOpen, setTourOpen] = useState(false);
+  const [tourStep, setTourStep] = useState(0);
   const [lpSheetItems, setLpSheetItems] = useState<SheetCardSlotConfig[]>(() =>
     migrateLayoutCacheToSheetItems(
       initialSyncCacheRef.current?.layout,
@@ -502,11 +515,13 @@ export default function App() {
   const fullUnfoldedCm = (fullUnfoldedMm / 10).toFixed(1);
 
   useEffect(() => {
+    if (activeTab === "community") return;
     const el = previewStageRef.current;
     if (!el) return;
 
     const updateScale = () => {
       const rect = el.getBoundingClientRect();
+      if (rect.width < 40 || rect.height < 40) return;
       const availW = Math.max(260, rect.width - 48);
       const availH = Math.max(320, rect.height - 56);
       const scaleW = availW / totalStageWidthPx;
@@ -516,14 +531,16 @@ export default function App() {
     };
 
     updateScale();
+    const rafId = window.requestAnimationFrame(updateScale);
     const ro = new ResizeObserver(updateScale);
     ro.observe(el);
     window.addEventListener("resize", updateScale);
     return () => {
+      window.cancelAnimationFrame(rafId);
       ro.disconnect();
       window.removeEventListener("resize", updateScale);
     };
-  }, [totalStageWidthPx, totalStageHeightPx]);
+  }, [totalStageWidthPx, totalStageHeightPx, activeTab]);
 
   useEffect(() => {
     if (!zoomOpen) return;
@@ -1139,7 +1156,9 @@ export default function App() {
           <div className="flex items-center justify-between gap-3">
             <button
               type="button"
-              onClick={() => setActiveTab("edit")}
+              onClick={() => setTutorialOpen(true)}
+              title="查看操作方法教程"
+              aria-label="打开 VinylCard 操作方法教程"
               style={{ fontFamily: "var(--font-display)" }}
               className="inline-flex cursor-pointer items-center gap-2 text-[19px] font-bold tracking-tight text-[#1D1D1F] dark:text-[#F5F5F7] whitespace-nowrap shrink-0 border-0 bg-transparent p-0 text-left"
             >
@@ -1183,34 +1202,48 @@ export default function App() {
             </div>
           </div>
 
-          <FluidSegmentedControl
-            ariaLabel="卡片制式切换"
-            shape="pill"
-            layout="equal"
-            size="sm"
-            className="mt-2.5"
-            value={studioFormat}
-            onChange={(nextFmt) => setStudioFormat(nextFmt)}
-            options={[
-              {
-                value: "lp",
-                label: "黑胶 LP",
-                icon: <Disc3 className="h-3.5 w-3.5 shrink-0" />,
-              },
-              {
-                value: "cd",
-                label: "CD 卡片",
-                icon: <Disc className="h-3.5 w-3.5 shrink-0" />,
-              },
-            ]}
-          />
+          <div
+            data-tour="format-switch"
+            aria-disabled={activeTab === "community"}
+            className={`mt-2.5 transition-all duration-200 ${
+              activeTab === "community"
+                ? "pointer-events-none select-none opacity-45 grayscale"
+                : "opacity-100"
+            }`}
+          >
+            <FluidSegmentedControl
+              ariaLabel="卡片制式切换"
+              shape="pill"
+              layout="equal"
+              size="sm"
+              disabled={activeTab === "community"}
+              value={studioFormat}
+              onChange={(nextFmt) => setStudioFormat(nextFmt)}
+              options={[
+                {
+                  value: "lp",
+                  label: "黑胶 LP",
+                  icon: <Disc3 className="h-3.5 w-3.5 shrink-0" />,
+                },
+                {
+                  value: "cd",
+                  label: "CD 卡片",
+                  icon: <Disc className="h-3.5 w-3.5 shrink-0" />,
+                },
+              ]}
+            />
+          </div>
 
-          <div className="no-scrollbar mt-2 flex items-center gap-1.5 overflow-x-auto rounded-full bg-black/[0.05] dark:bg-white/[0.08] p-1">
+          <div
+            data-tour="sidebar-nav"
+            className="no-scrollbar mt-2 flex items-center gap-1.5 overflow-x-auto rounded-full bg-black/[0.05] dark:bg-white/[0.08] p-1"
+          >
             {(
               [
                 { id: "edit", label: "信息录入" },
                 { id: "cover", label: "封面上传" },
-                { id: "archive", label: `已存卡片 (${savedCards.length})` },
+                { id: "archive", label: `我的卡片 (${savedCards.length})` },
+                { id: "community", label: "卡片社区" },
               ] as const
             ).map((t) => (
               <button
@@ -1233,7 +1266,9 @@ export default function App() {
           <div className="space-y-6">
             <button
               type="button"
-              onClick={() => setActiveTab("edit")}
+              onClick={() => setTutorialOpen(true)}
+              title="查看操作方法教程"
+              aria-label="打开 VinylCard 操作方法教程"
               style={{ fontFamily: "var(--font-display)" }}
               className="flex cursor-pointer items-center gap-2 px-2.5 text-[20px] font-bold tracking-tight text-[#1D1D1F] dark:text-[#F5F5F7] whitespace-nowrap border-0 bg-transparent p-0 text-left"
             >
@@ -1245,28 +1280,39 @@ export default function App() {
               <span>VinylCard</span>
             </button>
 
-            <FluidSegmentedControl
-              ariaLabel="卡片制式切换"
-              shape="rounded"
-              layout="equal"
-              size="md"
-              value={studioFormat}
-              onChange={(nextFmt) => setStudioFormat(nextFmt)}
-              options={[
-                {
-                  value: "lp",
-                  label: "LP",
-                  icon: <Disc3 className="h-3.5 w-3.5 shrink-0" />,
-                },
-                {
-                  value: "cd",
-                  label: "CD",
-                  icon: <Disc className="h-3.5 w-3.5 shrink-0" />,
-                },
-              ]}
-            />
+            <div
+              data-tour="format-switch"
+              aria-disabled={activeTab === "community"}
+              className={`transition-all duration-200 ${
+                activeTab === "community"
+                  ? "pointer-events-none select-none opacity-45 grayscale"
+                  : "opacity-100"
+              }`}
+            >
+              <FluidSegmentedControl
+                ariaLabel="卡片制式切换"
+                shape="rounded"
+                layout="equal"
+                size="md"
+                disabled={activeTab === "community"}
+                value={studioFormat}
+                onChange={(nextFmt) => setStudioFormat(nextFmt)}
+                options={[
+                  {
+                    value: "lp",
+                    label: "LP",
+                    icon: <Disc3 className="h-3.5 w-3.5 shrink-0" />,
+                  },
+                  {
+                    value: "cd",
+                    label: "CD",
+                    icon: <Disc className="h-3.5 w-3.5 shrink-0" />,
+                  },
+                ]}
+              />
+            </div>
 
-            <nav className="space-y-1">
+            <nav data-tour="sidebar-nav" className="space-y-1">
               <button
                 type="button"
                 onClick={() => setActiveTab("edit")}
@@ -1304,16 +1350,32 @@ export default function App() {
               >
                 <span className="flex items-center gap-2.5">
                   <Library className="h-4 w-4 shrink-0 text-[#007AFF] dark:text-[#0A84FF]" />
-                  <span>已存卡片</span>
+                  <span>我的卡片</span>
                 </span>
                 <span className="rounded-full bg-black/[0.06] px-2 py-0.5 text-[11px] font-medium text-[#6E6E73] tabular-nums dark:bg-white/[0.1] dark:text-[#98989D]">
                   {savedCards.length}
                 </span>
               </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab("community")}
+                className={`flex h-9 w-full items-center gap-2.5 rounded-xl px-3 text-[13.5px] transition-colors whitespace-nowrap ${
+                  activeTab === "community"
+                    ? "bg-black/[0.065] font-semibold text-[#1D1D1F] dark:bg-white/[0.1] dark:text-[#F5F5F7]"
+                    : "font-medium text-[#3A3A3C] hover:bg-black/[0.04] hover:text-[#1D1D1F] dark:text-[#D1D1D6] dark:hover:bg-white/[0.06] dark:hover:text-[#F5F5F7]"
+                }`}
+              >
+                <Compass className="h-4 w-4 shrink-0 text-[#007AFF] dark:text-[#0A84FF]" />
+                <span>卡片社区</span>
+              </button>
             </nav>
           </div>
 
-          <div className="space-y-1.5 border-t border-black/[0.07] pt-3.5 dark:border-white/[0.08]">
+          <div
+            data-tour="archive-actions"
+            className="space-y-1.5 border-t border-black/[0.07] pt-3.5 dark:border-white/[0.08]"
+          >
             <button
               type="button"
               title="导入由本工具导出的卡片档案文件进行编辑"
@@ -1356,15 +1418,84 @@ export default function App() {
         </aside>
 
         <main className="flex w-full flex-1 flex-col lg:min-h-0 lg:flex-row lg:overflow-hidden">
-          <section className="am-editor-pane no-scrollbar w-full border-b border-black/[0.07] px-6 py-6 dark:border-white/[0.08] lg:h-full lg:w-[500px] lg:shrink-0 lg:overflow-y-auto lg:border-r lg:border-b-0 xl:w-[540px]">
-            {activeTab === "edit" && (
-              <CardEditorPanel
-                card={card}
-                onChange={setCard}
-                onResolveUrl={handleResolveUrl}
-                onResolveTracksOnly={handleResolveTracksOnly}
+          {hasVisitedCommunity && (
+            <div
+              aria-hidden={activeTab !== "community"}
+              className={
+                activeTab === "community"
+                  ? "flex flex-1 flex-col overflow-hidden lg:h-full"
+                  : "hidden"
+              }
+            >
+              <CommunityGalleryPanel
+                isActive={activeTab === "community"}
+                savedCards={savedCards}
+                onUseCard={(selected, targetFormat) => {
+                  const nextFmt: "lp" | "cd" =
+                    targetFormat ?? (selected.cardFormat === "cd" ? "cd" : "lp");
+                  const convertedMoreAlbums =
+                    nextFmt === "lp"
+                      ? selected.lpMoreAlbums && selected.lpMoreAlbums.length > 0
+                        ? selected.lpMoreAlbums
+                        : selected.cdMoreAlbums
+                      : selected.cdMoreAlbums && selected.cdMoreAlbums.length > 0
+                        ? selected.cdMoreAlbums
+                        : selected.lpMoreAlbums;
+                  const cloned = normalizeCard({
+                    ...selected,
+                    id: `card-${Date.now()}`,
+                    cardFormat: nextFmt,
+                    ...(nextFmt === "lp"
+                      ? { lpMoreAlbums: convertedMoreAlbums }
+                      : { cdMoreAlbums: convertedMoreAlbums }),
+                    updatedAt: Date.now(),
+                  });
+                  setStudioFormatState(nextFmt);
+                  setSelectedModule(null);
+                  if (nextFmt === "cd") {
+                    setCdCardState(cloned);
+                  } else {
+                    setLpCardState(cloned);
+                  }
+                  setActiveTab("edit");
+                  showNotice(
+                    "success",
+                    `已以 ${nextFmt.toUpperCase()} 模式载入《${cloned.title || "未命名专辑"}》供继续编辑`,
+                    cloned.coverUrl
+                  );
+                }}
+                onSaveCard={(selected, communityEntryId) => {
+                  const copyId = `card-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+                  const cloned = normalizeCard({
+                    ...selected,
+                    id: copyId,
+                    communitySourceId: communityEntryId,
+                    updatedAt: Date.now(),
+                  });
+                  setSavedCards((prev) => [cloned, ...prev]);
+                  showNotice(
+                    "success",
+                    `已将《${cloned.title || "未命名专辑"}》保存至我的卡片`,
+                    cloned.coverUrl
+                  );
+                }}
               />
-            )}
+            </div>
+          )}
+          {activeTab !== "community" && (
+            <>
+              <section
+                data-tour="editor-pane"
+                className="am-editor-pane no-scrollbar w-full border-b border-black/[0.07] px-6 py-6 dark:border-white/[0.08] lg:h-full lg:w-[500px] lg:shrink-0 lg:overflow-y-auto lg:border-r lg:border-b-0 xl:w-[540px]"
+              >
+                {activeTab === "edit" && (
+                  <CardEditorPanel
+                    card={card}
+                    onChange={setCard}
+                    onResolveUrl={handleResolveUrl}
+                    onResolveTracksOnly={handleResolveTracksOnly}
+                  />
+                )}
 
             {activeTab === "cover" && (
               <CoverUploadPanel
@@ -1455,6 +1586,7 @@ export default function App() {
               </div>
 
               <div
+                data-tour="preview-actions"
                 className="flex shrink-0 items-center gap-2"
                 onClick={(e) => e.stopPropagation()}
               >
@@ -1480,6 +1612,7 @@ export default function App() {
 
             <div
               ref={previewStageRef}
+              data-tour="preview-stage"
               className="relative z-10 flex flex-1 items-center justify-center overflow-hidden px-6 py-5"
             >
               <div
@@ -1644,6 +1777,8 @@ export default function App() {
               </div>
             </div>
           </section>
+            </>
+          )}
         </main>
       </div>
 
@@ -1862,6 +1997,24 @@ export default function App() {
         onExportWidthChange={setExportWidth}
         onExportPng={handleExportPng}
         onExportPdf={handleExportPdf}
+      />
+
+      <TutorialModal
+        open={tutorialOpen}
+        onClose={() => setTutorialOpen(false)}
+        onStartTour={() => {
+          setActiveTab("edit");
+          setTourStep(0);
+          setTourOpen(true);
+        }}
+      />
+
+      <OnboardingTourOverlay
+        open={tourOpen}
+        stepIndex={tourStep}
+        onStepChange={setTourStep}
+        onClose={() => setTourOpen(false)}
+        onEnsureTab={(tab) => setActiveTab(tab)}
       />
     </div>
   );

@@ -6,6 +6,7 @@ export interface FluidSegmentOption<T extends string> {
   label: React.ReactNode;
   icon?: React.ReactNode;
   title?: string;
+  ariaLabel?: string;
   disabled?: boolean;
 }
 
@@ -151,8 +152,15 @@ export function FluidSegmentedControl<T extends string>({
           ? "min-h-[46px]"
           : "h-9";
 
-  const buttonTextSizeClass =
-    size === "xs"
+  const hasOnlyIcons = options.every(
+    (opt) => opt.icon && (opt.label === null || opt.label === undefined || opt.label === "")
+  );
+
+  const buttonTextSizeClass = hasOnlyIcons
+    ? size === "xs"
+      ? "px-2 text-[11px]"
+      : "px-2.5 text-xs"
+    : size === "xs"
       ? "px-2.5 text-[11px]"
       : size === "sm"
         ? "px-3 text-xs"
@@ -276,6 +284,8 @@ export function FluidSegmentedControl<T extends string>({
         {options.map((opt, idx) => {
           const isActive = visualValue !== null && opt.value === visualValue;
           const isOptDisabled = disabled || Boolean(opt.disabled);
+          const hasLabel =
+            opt.label !== null && opt.label !== undefined && opt.label !== "";
           return (
             <button
               key={opt.value}
@@ -285,6 +295,7 @@ export function FluidSegmentedControl<T extends string>({
               type="button"
               role="radio"
               aria-checked={isActive}
+              aria-label={opt.ariaLabel ?? opt.title}
               disabled={isOptDisabled}
               title={opt.title}
               onClick={() => {
@@ -296,7 +307,9 @@ export function FluidSegmentedControl<T extends string>({
                   onChange(opt.value);
                 }
               }}
-              className={`relative z-10 flex h-full items-center justify-center gap-1.5 ${innerRadiusClass} ${buttonTextSizeClass} leading-none whitespace-nowrap transition-colors duration-200 ${
+              className={`relative z-10 flex h-full items-center justify-center ${
+                hasLabel ? "gap-1.5" : ""
+              } ${innerRadiusClass} ${buttonTextSizeClass} leading-none whitespace-nowrap transition-colors duration-200 ${
                 isOptDisabled ? "cursor-not-allowed" : "cursor-pointer"
               } ${
                 !hasMeasured && isActive
@@ -307,7 +320,7 @@ export function FluidSegmentedControl<T extends string>({
               }`}
             >
               {opt.icon}
-              {opt.label}
+              {hasLabel ? opt.label : null}
             </button>
           );
         })}
