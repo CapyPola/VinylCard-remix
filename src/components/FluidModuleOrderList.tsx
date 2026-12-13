@@ -96,12 +96,6 @@ function arrayMove<T>(arr: readonly T[], fromIndex: number, toIndex: number): T[
   return next;
 }
 
-const FROSTED_ROW_STYLE: React.CSSProperties = {
-  backdropFilter: "blur(60px) saturate(220%)",
-  WebkitBackdropFilter: "blur(60px) saturate(220%)",
-  boxShadow: "inset 0 0 0 1px #fff3, 0 4px 18px rgba(0, 0, 0, 0.09)",
-};
-
 const FLOATING_ROW_STYLE: React.CSSProperties = {
   backdropFilter: "blur(60px) saturate(220%)",
   WebkitBackdropFilter: "blur(60px) saturate(220%)",
@@ -643,7 +637,7 @@ export const FluidModuleOrderList: React.FC<FluidModuleOrderListProps> = ({
             {/* Invisible height-preserving skeleton matching the frosted row */}
             <div
               aria-hidden="true"
-              className="pointer-events-none flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs font-medium opacity-0"
+              className="pointer-events-none flex h-9 items-center justify-between gap-2 rounded-xl px-3 text-xs font-medium opacity-0"
             >
               <span className="flex min-w-0 items-center gap-2">
                 <GripVertical className="h-3.5 w-3.5 shrink-0" />
@@ -766,12 +760,11 @@ export const FluidModuleOrderList: React.FC<FluidModuleOrderListProps> = ({
                 zIndex: displacedStretch ? 25 : isMagnetTarget ? 22 : 10,
                 opacity: isThisDragged ? 0 : item.hasContent ? 1 : 0.45,
                 pointerEvents: isThisDragged ? "none" : "auto",
-                ...FROSTED_ROW_STYLE,
               }}
-              className={`am-glass-dropdown backdrop-blur-[60px] backdrop-saturate-[220%] flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs font-medium transition-colors ${
+              className={`am-glass-input flex h-9 items-center justify-between gap-2 rounded-xl px-3 text-xs font-medium ${
                 item.hasContent
-                  ? "cursor-grab touch-none active:cursor-grabbing hover:bg-white/65 dark:hover:bg-[rgba(48,48,54,0.64)]"
-                  : "cursor-not-allowed"
+                  ? "cursor-grab touch-none active:cursor-grabbing"
+                  : "cursor-not-allowed hover:!bg-black/[0.05] dark:hover:!bg-white/[0.08]"
               }`}
             >
               <span className="flex min-w-0 items-center gap-2 text-[#1D1D1F] dark:text-[#F5F5F7]">
@@ -811,7 +804,7 @@ export const FluidModuleOrderList: React.FC<FluidModuleOrderListProps> = ({
             pointerEvents: "none",
             ...FLOATING_ROW_STYLE,
           }}
-          className="am-glass-dropdown backdrop-blur-[60px] backdrop-saturate-[220%] flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs font-medium"
+          className="am-glass-dropdown backdrop-blur-[60px] backdrop-saturate-[220%] flex h-9 items-center justify-between gap-2 rounded-xl px-3 text-xs font-medium"
         >
           <span className="flex min-w-0 items-center gap-2 text-[#1D1D1F] dark:text-[#F5F5F7]">
             <GripVertical

@@ -14,6 +14,39 @@ export type CdFoldMode = "trifold" | "bifold";
 export type CoverShadowStyle = "none" | "soft" | "deep";
 export type SpineDisplayMode = "classic" | "solid";
 export type SpineTextColor = "ink" | "white";
+export type LpTrackDisplayMode = "sequential" | "by-side";
+
+export const LP_RECORD_GRADE_OPTIONS: Array<{
+  value: string;
+  label: string;
+}> = [
+  { value: "M", label: "Mint（M，全新/完美）" },
+  { value: "NM", label: "Near Mint（NM 或 M-，近乎完美）" },
+  { value: "VG+", label: "Very Good Plus（VG+，极佳）" },
+  { value: "VG", label: "Very Good（VG，良好）" },
+  { value: "G+", label: "Good Plus（G+，尚可）" },
+  { value: "G", label: "Good（G，一般）" },
+];
+
+export const CD_RECORD_GRADE_OPTIONS: Array<{
+  value: string;
+  label: string;
+}> = LP_RECORD_GRADE_OPTIONS;
+
+export const MODULE_FONT_SIZE_OPTIONS: Array<{
+  value: number;
+  label: string;
+}> = [
+  { value: 100, label: "12px (默认)" },
+  { value: 108, label: "13px" },
+  { value: 117, label: "14px" },
+  { value: 125, label: "15px" },
+  { value: 133, label: "16px" },
+  { value: 150, label: "18px" },
+  { value: 167, label: "20px" },
+  { value: 183, label: "22px" },
+  { value: 200, label: "24px" },
+];
 
 export type CardTextModuleId =
   | "genre"
@@ -100,6 +133,137 @@ export function resolveModuleFontFamily(
   return matched?.fontFamily ?? CARD_FONT_OPTIONS[0].fontFamily;
 }
 
+export function resolveModuleFontScale(
+  card: Pick<VinylCardData, "moduleFontSizes">,
+  moduleId: CardTextModuleId
+): number {
+  const raw = card.moduleFontSizes?.[moduleId];
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return 1;
+  return Math.max(1, Math.min(2, raw / 100));
+}
+
+function estimateWeightedMetaLength(text: string): number {
+  let weight = 0;
+  for (const ch of text) {
+    weight += /[\u3000-\u9fff\uff00-\uffef]/.test(ch) ? 1.75 : 1;
+  }
+  return weight;
+}
+
+export function resolveMetaColumnWidths(
+  card: Pick<
+    VinylCardData,
+    | "cardFormat"
+    | "personnel"
+    | "originalLabel"
+    | "originalYear"
+    | "originalRegion"
+    | "reissueLabel"
+    | "reissueYear"
+    | "reissueRegion"
+    | "catalogNumber"
+  >
+): { leftRatio: number; rightRatio: number; leftPct: number; rightPct: number } {
+  const isCd = card.cardFormat === "cd";
+  const originalLine = [
+    (card.originalLabel ?? "").trim(),
+    (card.originalYear ?? "").trim(),
+    (card.originalRegion ?? "").trim(),
+  ]
+    .filter(Boolean)
+    .join(" / ");
+  const reissueLine = [
+    (card.reissueLabel ?? "").trim(),
+    (card.reissueYear ?? "").trim(),
+    (card.reissueRegion ?? "").trim(),
+  ]
+    .filter(Boolean)
+    .join(" / ");
+  const catalog = (card.catalogNumber ?? "").trim();
+
+  const rightWeight = Math.max(
+    originalLine ? estimateWeightedMetaLength(originalLine) + 3 : 0,
+    reissueLine ? estimateWeightedMetaLength(reissueLine) + 3 : 0,
+    catalog ? estimateWeightedMetaLength(catalog) : 0
+  );
+
+  const baseLeft = isCd ? 0.5 : 0.56;
+  const threshold = isCd ? 13 : 18;
+  const minLeft = isCd ? 0.34 : 0.36;
+
+  let leftRatio = baseLeft;
+  if (rightWeight > threshold) {
+    leftRatio = Math.max(minLeft, baseLeft - (rightWeight - threshold) * 0.011);
+  }
+
+  // If personnel is also multi-line/very long while right side fits comfortably, avoid over-squeezing left
+  const personnelLines = (card.personnel ?? "").split(/\r?\n/);
+  const maxLeftWeight = Math.max(0, ...personnelLines.map(estimateWeightedMetaLength));
+  if (maxLeftWeight > 28 && rightWeight <= 22) {
+    leftRatio = Math.max(leftRatio, isCd ? 0.44 : 0.48);
+  }
+
+  const leftPct = Number((leftRatio * 100).toFixed(2));
+  const rightPct = Number((100 - leftPct).toFixed(2));
+  return { leftRatio, rightRatio: 1 - leftRatio, leftPct, rightPct };
+}
+
+export function resolveLpTrackDisplayMode(
+  card: Pick<VinylCardData, "lpTrackDisplayMode">
+): LpTrackDisplayMode {
+  return card.lpTrackDisplayMode === "by-side" ? "by-side" : "sequential";
+}
+
+export function resolveLpTrackColumns(
+  card: Pick<VinylCardData, "lpTrackColumns">,
+  trackCount: number
+): 1 | 2 {
+  if (card.lpTrackColumns === 1 || card.lpTrackColumns === 2) {
+    return card.lpTrackColumns;
+  }
+  return trackCount >= 6 ? 2 : 1;
+}
+
+export interface VinylSideGroup {
+  sideLabel: string;
+  tracks: string[];
+}
+
+export function groupTracksByVinylSide(tracks: string[]): VinylSideGroup[] {
+  const cleanTracks = tracks.filter((t) => t.trim().length > 0);
+  if (cleanTracks.length === 0) return [];
+
+  const sidePattern =
+    /^(?:SIDE\s+([A-F])\b|([A-F])\s*[-:.]?\s*\d+(?:[.\s:\-]|$)|([A-F])\s*面)/i;
+  const groups: VinylSideGroup[] = [];
+  let hasAnyMarker = false;
+
+  for (const track of cleanTracks) {
+    const trimmed = track.trim();
+    const match = trimmed.match(sidePattern);
+    const letter = (match?.[1] || match?.[2] || match?.[3] || "").toUpperCase();
+    if (letter) {
+      hasAnyMarker = true;
+      const sideLabel = `SIDE ${letter}`;
+      const existing = groups.find((g) => g.sideLabel === sideLabel);
+      if (existing) {
+        existing.tracks.push(track);
+      } else {
+        groups.push({ sideLabel, tracks: [track] });
+      }
+    } else if (groups.length > 0) {
+      groups[groups.length - 1].tracks.push(track);
+    } else {
+      groups.push({ sideLabel: "", tracks: [track] });
+    }
+  }
+
+  if (!hasAnyMarker) {
+    return [{ sideLabel: "", tracks: cleanTracks }];
+  }
+  return groups;
+}
+
 export interface VinylCardData {
   id: string;
   genre: string;
@@ -117,11 +281,14 @@ export interface VinylCardData {
   purchaseChannel: string;
   purchaseDate: string;
   purchasePrice: string;
+  recordGrade?: string;
   showPurchaseFlap: boolean;
   tagline: string;
   editionInfo: string;
   awardsAndReviews: string[];
   tracklist: string[];
+  lpTrackDisplayMode?: LpTrackDisplayMode;
+  lpTrackColumns?: 1 | 2;
   musicalCharacteristics: string[];
   coverArtCredit: string;
   coverArtIllustration?: string;
@@ -129,6 +296,7 @@ export interface VinylCardData {
   coverArtDesign?: string;
   coverArtNote: string;
   moduleFonts?: Partial<Record<CardTextModuleId, CardFontPresetId>>;
+  moduleFontSizes?: Partial<Record<CardTextModuleId, number>>;
   paperStock: PaperStock;
   printSize: PrintSize;
   cardFormat?: "lp" | "cd";
@@ -156,7 +324,62 @@ export interface VinylCardData {
   coverShadow: number | CoverShadowStyle;
   showCropMarks: boolean;
   communitySourceId?: string;
+  communityFieldSelections?: Partial<Record<CommunityFieldCategory, string[]>>;
   updatedAt: number;
+}
+
+export type CommunityFieldCategory =
+  | "tagline"
+  | "editionInfo"
+  | "awards"
+  | "characteristics";
+
+export function resolveEffectiveTagline(
+  card: Pick<VinylCardData, "tagline" | "communityFieldSelections">
+): string {
+  const selected = (card.communityFieldSelections?.tagline ?? [])
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const custom = (card.tagline ?? "").trim();
+  const parts = custom ? [...selected, custom] : selected;
+  return parts.join("\n");
+}
+
+export function resolveEffectiveEditionInfo(
+  card: Pick<VinylCardData, "editionInfo" | "communityFieldSelections">
+): string {
+  const selected = (card.communityFieldSelections?.editionInfo ?? [])
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const custom = (card.editionInfo ?? "").trim();
+  const parts = custom ? [...selected, custom] : selected;
+  return parts.join("\n\n");
+}
+
+export function resolveEffectiveAwards(
+  card: Pick<VinylCardData, "awardsAndReviews" | "communityFieldSelections">
+): string[] {
+  const selected = (card.communityFieldSelections?.awards ?? [])
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const custom = (card.awardsAndReviews ?? [])
+    .flatMap((item) => item.split(/\r?\n/))
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return [...selected, ...custom];
+}
+
+export function resolveEffectiveCharacteristics(
+  card: Pick<VinylCardData, "musicalCharacteristics" | "communityFieldSelections">
+): string[] {
+  const selected = (card.communityFieldSelections?.characteristics ?? [])
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const custom = (card.musicalCharacteristics ?? [])
+    .flatMap((item) => item.split(/\r?\n/))
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return [...selected, ...custom];
 }
 
 export const DEFAULT_CD_MODULE_ORDER: CardTextModuleId[] = [
@@ -165,6 +388,7 @@ export const DEFAULT_CD_MODULE_ORDER: CardTextModuleId[] = [
   "tracks",
   "awards",
   "characteristics",
+  "coverCredit",
   "moreAlbums",
 ];
 
@@ -180,7 +404,11 @@ export function normalizeCdModuleOrder(order?: CardTextModuleId[]): CardTextModu
   }
   for (const id of DEFAULT_CD_MODULE_ORDER) {
     if (!result.includes(id)) {
-      result.push(id);
+      if (id === "coverCredit" && result.includes("moreAlbums")) {
+        result.splice(result.indexOf("moreAlbums"), 0, id);
+      } else {
+        result.push(id);
+      }
     }
   }
   return result;
@@ -194,21 +422,31 @@ export function cdModuleHasContent(
     | "tracklist"
     | "awardsAndReviews"
     | "musicalCharacteristics"
+    | "coverArtCredit"
+    | "coverArtIllustration"
+    | "coverArtPhotography"
+    | "coverArtDesign"
+    | "coverArtNote"
     | "cdMoreAlbums"
+    | "communityFieldSelections"
   >,
   modId: CardTextModuleId
 ): boolean {
   switch (modId) {
     case "tagline":
-      return (card.tagline ?? "").trim().length > 0;
+      return resolveEffectiveTagline(card).length > 0;
     case "editionInfo":
-      return (card.editionInfo ?? "").trim().length > 0;
+      return resolveEffectiveEditionInfo(card).length > 0;
     case "tracks":
       return (card.tracklist ?? []).some((t) => t.trim().length > 0);
     case "awards":
-      return (card.awardsAndReviews ?? []).some((a) => a.trim().length > 0);
+      return resolveEffectiveAwards(card).length > 0;
     case "characteristics":
-      return (card.musicalCharacteristics ?? []).some((p) => p.trim().length > 0);
+      return resolveEffectiveCharacteristics(card).length > 0;
+    case "coverCredit":
+      return Boolean(
+        resolveCoverArtCreditDisplay(card) || (card.coverArtNote ?? "").trim().length > 0
+      );
     case "moreAlbums":
       return (card.cdMoreAlbums ?? []).some((u) => u.trim().length > 0);
     default:
@@ -224,8 +462,14 @@ export function isCdModuleVisible(
     | "tracklist"
     | "awardsAndReviews"
     | "musicalCharacteristics"
+    | "coverArtCredit"
+    | "coverArtIllustration"
+    | "coverArtPhotography"
+    | "coverArtDesign"
+    | "coverArtNote"
     | "cdMoreAlbums"
     | "cdHiddenModules"
+    | "communityFieldSelections"
   >,
   modId: CardTextModuleId
 ): boolean {
@@ -275,20 +519,21 @@ export function lpModuleHasContent(
     | "coverArtDesign"
     | "coverArtNote"
     | "lpMoreAlbums"
+    | "communityFieldSelections"
   >,
   modId: CardTextModuleId
 ): boolean {
   switch (modId) {
     case "tagline":
-      return (card.tagline ?? "").trim().length > 0;
+      return resolveEffectiveTagline(card).length > 0;
     case "editionInfo":
-      return (card.editionInfo ?? "").trim().length > 0;
+      return resolveEffectiveEditionInfo(card).length > 0;
     case "awards":
-      return (card.awardsAndReviews ?? []).some((a) => a.trim().length > 0);
+      return resolveEffectiveAwards(card).length > 0;
     case "tracks":
       return (card.tracklist ?? []).some((t) => t.trim().length > 0);
     case "characteristics":
-      return (card.musicalCharacteristics ?? []).some((p) => p.trim().length > 0);
+      return resolveEffectiveCharacteristics(card).length > 0;
     case "coverCredit":
       return Boolean(
         resolveCoverArtCreditDisplay(card) || (card.coverArtNote ?? "").trim().length > 0
@@ -315,6 +560,7 @@ export function isLpModuleVisible(
     | "coverArtNote"
     | "lpMoreAlbums"
     | "lpHiddenModules"
+    | "communityFieldSelections"
   >,
   modId: CardTextModuleId
 ): boolean {
@@ -961,6 +1207,7 @@ export const BLANK_CD_CARD: VinylCardData = {
     "tracks",
     "awards",
     "characteristics",
+    "coverCredit",
     "moreAlbums",
   ],
   cdHiddenModules: [],

@@ -1,10 +1,11 @@
-import React, { useEffect } from "react";
+import React, { useEffect, useLayoutEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion, type Variants } from "motion/react";
 import {
   ArrowRight,
   Compass,
   Disc3,
+  Info,
   MousePointerClick,
   Printer,
   Sparkles,
@@ -15,6 +16,12 @@ interface TutorialModalProps {
   open: boolean;
   onClose: () => void;
   onStartTour: () => void;
+  onMinimizeHint?: () => void;
+}
+
+interface MinimizeDelta {
+  dx: number;
+  dy: number;
 }
 
 const VISUAL_FLOW_PILLARS = [
@@ -41,24 +48,98 @@ const VISUAL_FLOW_PILLARS = [
   },
 ];
 
+function computeBrandMinimizeDelta(): MinimizeDelta {
+  if (typeof window === "undefined" || typeof document === "undefined") {
+    return { dx: -360, dy: -260 };
+  }
+  const anchors = document.querySelectorAll<HTMLElement>(
+    '[data-brand-anchor="tutorial"]'
+  );
+  for (const el of anchors) {
+    const rect = el.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      return {
+        dx: rect.left + rect.width / 2 - window.innerWidth / 2,
+        dy: rect.top + rect.height / 2 - window.innerHeight / 2,
+      };
+    }
+  }
+  return {
+    dx: -Math.round(window.innerWidth * 0.4),
+    dy: -Math.round(window.innerHeight * 0.42),
+  };
+}
+
+const dialogVariants: Variants = {
+  hidden: {
+    opacity: 0,
+    scale: 0.94,
+    x: 0,
+    y: 10,
+  },
+  visible: {
+    opacity: 1,
+    scale: 1,
+    x: 0,
+    y: 0,
+    transition: {
+      duration: 0.24,
+      ease: [0.16, 1, 0.3, 1],
+    },
+  },
+  exit: (delta: MinimizeDelta) => ({
+    opacity: 0,
+    scale: 0.08,
+    x: delta.dx,
+    y: delta.dy,
+    transition: {
+      duration: 0.44,
+      ease: [0.32, 0.72, 0, 1],
+    },
+  }),
+};
+
 export const TutorialModal: React.FC<TutorialModalProps> = ({
   open,
   onClose,
   onStartTour,
+  onMinimizeHint,
 }) => {
+  const [minimizeDelta, setMinimizeDelta] = useState<MinimizeDelta>(() =>
+    computeBrandMinimizeDelta()
+  );
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const syncDelta = () => setMinimizeDelta(computeBrandMinimizeDelta());
+    syncDelta();
+    window.addEventListener("resize", syncDelta);
+    return () => window.removeEventListener("resize", syncDelta);
+  }, [open]);
+
+  const handleCloseWithMinimize = () => {
+    setMinimizeDelta(computeBrandMinimizeDelta());
+    onMinimizeHint?.();
+    onClose();
+  };
+
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        setMinimizeDelta(computeBrandMinimizeDelta());
+        onMinimizeHint?.();
+        onClose();
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
+  }, [open, onClose, onMinimizeHint]);
 
   if (typeof document === "undefined") return null;
 
   return createPortal(
-    <AnimatePresence>
+    <AnimatePresence custom={minimizeDelta}>
       {open && (
         <React.Fragment key="tutorial-modal-portal">
           <motion.div
@@ -66,22 +147,24 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-            onClick={onClose}
+            transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
+            onClick={handleCloseWithMinimize}
             className="fixed inset-0 z-[95] bg-black/18 dark:bg-black/45"
           />
           <div className="pointer-events-none fixed inset-0 z-[96] flex items-center justify-center p-4 sm:p-6">
             <motion.div
               key="tutorial-dialog"
-              initial={{ opacity: 0, scale: 0.96, y: 8 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.96, y: 8 }}
-              transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+              custom={minimizeDelta}
+              variants={dialogVariants}
+              initial="hidden"
+              animate="visible"
+              exit="exit"
               onClick={(e) => e.stopPropagation()}
               role="dialog"
               aria-modal="true"
               aria-label="VinylCard 操作指南与新手引导"
               style={{
+                transformOrigin: "center center",
                 backdropFilter: "blur(60px) saturate(220%)",
                 WebkitBackdropFilter: "blur(60px) saturate(220%)",
               }}
@@ -110,7 +193,7 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({
                 <button
                   type="button"
                   aria-label="关闭操作教程弹窗"
-                  onClick={onClose}
+                  onClick={handleCloseWithMinimize}
                   className="am-glass-btn flex h-8 w-8 shrink-0 items-center justify-center rounded-full"
                 >
                   <X className="h-4 w-4" />
@@ -119,6 +202,17 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({
 
               {/* Visual Workflow Overview + Interactive Tour Callout */}
               <div className="no-scrollbar flex-1 space-y-5 overflow-y-auto px-6 py-5">
+                {/* Version Status Notice */}
+                <div className="flex items-start gap-2.5 rounded-2xl border border-black/[0.08] bg-black/[0.03] px-4 py-3 text-xs leading-relaxed text-[#3A3A3C] dark:border-white/[0.1] dark:bg-white/[0.045] dark:text-[#D1D1D6]">
+                  <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#007AFF] dark:text-[#64D2FF]" />
+                  <p>
+                    <span className="font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                      当前版本说明：
+                    </span>
+                    用户系统与卡片社区系统目前尚未完全完善，但全部本地卡片制作、完整信息录入、3D 实体检视与高清打印导出功能均可正常使用，更多功能敬请期待。
+                  </p>
+                </div>
+
                 {/* Primary Interactive Guided Tour Banner */}
                 <div className="relative overflow-hidden rounded-2xl border border-black/[0.08] bg-white/55 p-4 dark:border-white/[0.12] dark:bg-white/[0.06]">
                   <div className="flex flex-col gap-3.5 sm:flex-row sm:items-center sm:justify-between">
@@ -199,8 +293,8 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({
                 </div>
               </div>
 
-              {/* Footer Copyright & Action */}
-              <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-black/[0.08] px-6 py-3.5 dark:border-white/[0.1]">
+              {/* Footer Copyright, Action & Bottom-Right Dock Reminder */}
+              <div className="flex shrink-0 flex-wrap items-end justify-between gap-3 border-t border-black/[0.08] px-6 py-3.5 dark:border-white/[0.1]">
                 <div className="text-xs text-[#6E6E73] tabular-nums dark:text-[#98989D]">
                   <span className="font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">
                     © 2026 CapyPola
@@ -209,13 +303,18 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({
                   <span>作者 / 设计者：CapyPola</span>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="am-glass-btn inline-flex h-8 items-center rounded-full px-4 text-xs font-medium"
-                >
-                  直接开始制作
-                </button>
+                <div className="flex flex-col items-end gap-1.5 text-right">
+                  <button
+                    type="button"
+                    onClick={handleCloseWithMinimize}
+                    className="am-glass-btn inline-flex h-8 items-center rounded-full px-4 text-xs font-medium"
+                  >
+                    直接开始制作
+                  </button>
+                  <span className="text-[11px] text-[#6E6E73] dark:text-[#98989D]">
+                    收起后可随时点击左上角「VinylCard」标题再次查看本指南
+                  </span>
+                </div>
               </div>
             </motion.div>
           </div>

@@ -834,6 +834,46 @@ async function startServer() {
     });
   });
 
+  // Built-in Twikoo frontend preview endpoint (active only when VITE_TWIKOO_ENV_ID is not configured yet)
+  app.post("/api/twikoo-preview", (req: Request, res: Response) => {
+    const event = typeof req.body?.event === "string" ? req.body.event : "";
+    switch (event) {
+      case "GET_CONFIG":
+        res.json({
+          config: {
+            SITE_NAME: "VinylCard",
+            SHOW_EMOJI: "false",
+            SHOW_IMAGE: "false",
+            SHOW_ADMIN: "false",
+            GRAVATAR_CDN: "cravatar.cn",
+            REQUIRED_FIELDS: "nick",
+            COMMENT_BG_IMG: "",
+            COMMENT_PLACEHOLDER: "欢迎写下您对 VinylCard 的意见或建议（配置 Twikoo 后端后即可发表）",
+          },
+        });
+        return;
+      case "COMMENT_GET":
+        res.json({
+          data: [],
+          more: false,
+          count: 0,
+        });
+        return;
+      case "COUNTER_GET":
+        res.json({ time: 0 });
+        return;
+      case "COMMENT_SUBMIT":
+      case "COMMENT_LIKE":
+        res.json({
+          code: 400,
+          message: "当前尚未配置 Twikoo 后端服务（VITE_TWIKOO_ENV_ID），请完成配置后再提交评论。",
+        });
+        return;
+      default:
+        res.json({ data: [], count: 0 });
+    }
+  });
+
   // Cached CJK TrueType/OpenType font endpoint for editable PDF export
   const cjkFontCache: Record<"400" | "700", Buffer | null> = {
     "400": null,
@@ -1464,7 +1504,11 @@ async function startServer() {
     }
   });
 
-  const isProduction = process.env.NODE_ENV === "production" || fs.existsSync(path.resolve(__dirname, "dist"));
+  const isDevLifecycle =
+    process.env.npm_lifecycle_event === "dev" || process.env.NODE_ENV === "development";
+  const isProduction =
+    !isDevLifecycle &&
+    (process.env.NODE_ENV === "production" || fs.existsSync(path.resolve(__dirname, "dist")));
 
   if (!isProduction) {
     const { createServer: createViteServer } = await import("vite");

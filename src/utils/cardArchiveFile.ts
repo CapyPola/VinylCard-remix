@@ -133,6 +133,7 @@ function sanitizeImportedCard(raw: Partial<VinylCardData>): VinylCardData {
       typeof raw.purchaseChannel === "string" ? raw.purchaseChannel : "",
     purchaseDate: typeof raw.purchaseDate === "string" ? raw.purchaseDate : "",
     purchasePrice: typeof raw.purchasePrice === "string" ? raw.purchasePrice : "",
+    recordGrade: typeof raw.recordGrade === "string" ? raw.recordGrade : "",
     showPurchaseFlap: raw.showPurchaseFlap ?? true,
     tagline: typeof raw.tagline === "string" ? raw.tagline : "",
     editionInfo: typeof raw.editionInfo === "string" ? raw.editionInfo : "",
@@ -140,6 +141,11 @@ function sanitizeImportedCard(raw: Partial<VinylCardData>): VinylCardData {
       ? raw.awardsAndReviews.map(String)
       : [],
     tracklist: Array.isArray(raw.tracklist) ? raw.tracklist.map(String) : [],
+    lpTrackDisplayMode: raw.lpTrackDisplayMode === "by-side" ? "by-side" : "sequential",
+    lpTrackColumns:
+      raw.lpTrackColumns === 1 || raw.lpTrackColumns === 2
+        ? raw.lpTrackColumns
+        : undefined,
     musicalCharacteristics: Array.isArray(raw.musicalCharacteristics)
       ? raw.musicalCharacteristics.map(String)
       : [],
@@ -224,6 +230,10 @@ function sanitizeImportedCard(raw: Partial<VinylCardData>): VinylCardData {
     moduleFonts:
       raw.moduleFonts && typeof raw.moduleFonts === "object"
         ? raw.moduleFonts
+        : {},
+    moduleFontSizes:
+      raw.moduleFontSizes && typeof raw.moduleFontSizes === "object"
+        ? raw.moduleFontSizes
         : {},
     coverShadow: resolveCoverShadowStrength(raw.coverShadow),
     showCropMarks: Boolean(raw.showCropMarks),

@@ -1,4 +1,10 @@
-import React, { useEffect, useLayoutEffect, useState } from "react";
+import React, {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import {
@@ -17,7 +23,7 @@ export interface OnboardingTourStep {
   description: string;
   actionHint: string;
   preferredPlacement: "right" | "left" | "bottom" | "top";
-  ensureTab?: "edit" | "cover" | "archive" | "community";
+  ensureTab?: "edit" | "archive" | "community" | "feedback" | "account";
 }
 
 export const ONBOARDING_TOUR_STEPS: OnboardingTourStep[] = [
@@ -38,7 +44,7 @@ export const ONBOARDING_TOUR_STEPS: OnboardingTourStep[] = [
     title: "四大核心工作区",
     badge: "功能导航",
     description:
-      "在「信息录入」编辑文字与曲目；「封面上传」导入专辑封面；「我的卡片」管理本机收藏；「卡片社区」浏览并复用精选分享卡片。",
+      "在「信息录入」上传封面、编辑文字与排布曲目；「我的卡片」管理本机收藏；「卡片社区」浏览并复用精选分享卡片；「意见反馈」交流使用建议。",
     actionHint: "按顺序切换栏目即可完成整张卡片设计",
     preferredPlacement: "right",
     ensureTab: "edit",
@@ -94,7 +100,9 @@ interface OnboardingTourOverlayProps {
   stepIndex: number;
   onStepChange: (nextIndex: number) => void;
   onClose: () => void;
-  onEnsureTab?: (tab: "edit" | "cover" | "archive" | "community") => void;
+  onEnsureTab?: (
+    tab: "edit" | "archive" | "community" | "feedback" | "account"
+  ) => void;
 }
 
 interface TargetBox {
@@ -105,20 +113,75 @@ interface TargetBox {
 }
 
 function findVisibleTargetRect(targetName: string): TargetBox | null {
-  const nodes = document.querySelectorAll<HTMLElement>(`[data-tour="${targetName}"]`);
+  if (typeof document === "undefined" || typeof window === "undefined") {
+    return null;
+  }
+  const nodes = document.querySelectorAll<HTMLElement>(
+    `[data-tour="${targetName}"]`
+  );
   for (const el of nodes) {
     const r = el.getBoundingClientRect();
     if (r.width > 4 && r.height > 4) {
       const pad = 8;
+      const left = Math.max(6, Math.round(r.left - pad));
+      const top = Math.max(6, Math.round(r.top - pad));
+      const right = Math.min(window.innerWidth - 6, Math.round(r.right + pad));
+      const bottom = Math.min(
+        window.innerHeight - 6,
+        Math.round(r.bottom + pad)
+      );
       return {
-        left: Math.max(6, r.left - pad),
-        top: Math.max(6, r.top - pad),
-        width: Math.min(window.innerWidth - 12, r.width + pad * 2),
-        height: Math.min(window.innerHeight - 12, r.height + pad * 2),
+        left,
+        top,
+        width: Math.max(24, right - left),
+        height: Math.max(24, bottom - top),
       };
     }
   }
   return null;
+}
+
+function buildEvenOddSpotlightPath(
+  vw: number,
+  vh: number,
+  box: TargetBox | null
+): string {
+  if (!box || box.width <= 0 || box.height <= 0) {
+    return `M 0 0 H ${vw} V ${vh} H 0 Z`;
+  }
+  const { left: x, top: y, width: w, height: h } = box;
+  const r = Math.min(16, w / 2, h / 2);
+  const x2 = x + w;
+  const y2 = y + h;
+  return [
+    `M 0 0 H ${vw} V ${vh} H 0 Z`,
+    `M ${x + r} ${y}`,
+    `H ${x2 - r}`,
+    `A ${r} ${r} 0 0 1 ${x2} ${y + r}`,
+    `V ${y2 - r}`,
+    `A ${r} ${r} 0 0 1 ${x2 - r} ${y2}`,
+    `H ${x + r}`,
+    `A ${r} ${r} 0 0 1 ${x} ${y2 - r}`,
+    `V ${y + r}`,
+    `A ${r} ${r} 0 0 1 ${x + r} ${y} Z`,
+  ].join(" ");
+}
+
+function buildArrowheadPath(
+  tipX: number,
+  tipY: number,
+  fromX: number,
+  fromY: number,
+  wingLen = 8,
+  wingSpreadDeg = 32
+): string {
+  const angle = Math.atan2(tipY - fromY, tipX - fromX);
+  const spread = (wingSpreadDeg * Math.PI) / 180;
+  const x1 = tipX - wingLen * Math.cos(angle - spread);
+  const y1 = tipY - wingLen * Math.sin(angle - spread);
+  const x2 = tipX - wingLen * Math.cos(angle + spread);
+  const y2 = tipY - wingLen * Math.sin(angle + spread);
+  return `M ${x1.toFixed(1)} ${y1.toFixed(1)} L ${tipX.toFixed(1)} ${tipY.toFixed(1)} L ${x2.toFixed(1)} ${y2.toFixed(1)}`;
 }
 
 export const OnboardingTourOverlay: React.FC<OnboardingTourOverlayProps> = ({
@@ -129,13 +192,35 @@ export const OnboardingTourOverlay: React.FC<OnboardingTourOverlayProps> = ({
   onEnsureTab,
 }) => {
   const [targetBox, setTargetBox] = useState<TargetBox | null>(null);
-  const [viewport, setViewport] = useState({ w: 1280, h: 800 });
+  const [viewport, setViewport] = useState(() =>
+    typeof window !== "undefined"
+      ? { w: window.innerWidth, h: window.innerHeight }
+      : { w: 1280, h: 800 }
+  );
+  const [measuredCardHeight, setMeasuredCardHeight] = useState(236);
+
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  const pathRef = useRef<SVGPathElement | null>(null);
+  const ringRef = useRef<HTMLDivElement | null>(null);
+  const animRectRef = useRef<TargetBox | null>(null);
+  const animRafRef = useRef<number | null>(null);
 
   const currentStep =
     ONBOARDING_TOUR_STEPS[stepIndex] ?? ONBOARDING_TOUR_STEPS[0];
 
+  // Synchronous fallback ensures first paint already has target rect, card position & arrow
+  const resolvedTargetBox =
+    targetBox ?? (open ? findVisibleTargetRect(currentStep.target) : null);
+
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      if (animRafRef.current !== null) {
+        window.cancelAnimationFrame(animRafRef.current);
+        animRafRef.current = null;
+      }
+      animRectRef.current = null;
+      return;
+    }
     if (currentStep?.ensureTab && onEnsureTab) {
       onEnsureTab(currentStep.ensureTab);
     }
@@ -164,16 +249,37 @@ export const OnboardingTourOverlay: React.FC<OnboardingTourOverlayProps> = ({
     if (!open || !currentStep) return;
 
     const measure = () => {
-      setViewport({ w: window.innerWidth, h: window.innerHeight });
-      setTargetBox(findVisibleTargetRect(currentStep.target));
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      setViewport((prev) =>
+        prev.w === vw && prev.h === vh ? prev : { w: vw, h: vh }
+      );
+
+      const nextBox = findVisibleTargetRect(currentStep.target);
+      setTargetBox((prev) => {
+        if (!prev && !nextBox) return prev;
+        if (
+          prev &&
+          nextBox &&
+          prev.left === nextBox.left &&
+          prev.top === nextBox.top &&
+          prev.width === nextBox.width &&
+          prev.height === nextBox.height
+        ) {
+          return prev;
+        }
+        return nextBox;
+      });
     };
 
     measure();
+    const rafId = window.requestAnimationFrame(measure);
     const t1 = window.setTimeout(measure, 60);
     const t2 = window.setTimeout(measure, 180);
     window.addEventListener("resize", measure);
     window.addEventListener("scroll", measure, true);
     return () => {
+      window.cancelAnimationFrame(rafId);
       window.clearTimeout(t1);
       window.clearTimeout(t2);
       window.removeEventListener("resize", measure);
@@ -181,183 +287,320 @@ export const OnboardingTourOverlay: React.FC<OnboardingTourOverlayProps> = ({
     };
   }, [open, currentStep, stepIndex]);
 
-  if (typeof document === "undefined") return null;
+  useLayoutEffect(() => {
+    if (!open || !cardRef.current) return;
+    const el = cardRef.current;
+    const updateHeight = () => {
+      const h = Math.round(el.getBoundingClientRect().height);
+      if (h > 40) {
+        setMeasuredCardHeight((prev) => (Math.abs(prev - h) > 1 ? h : prev));
+      }
+    };
+    updateHeight();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(updateHeight);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [open, stepIndex]);
 
-  // Compute optimal coach card position & curved arrow geometry relative to targetBox
-  const cardWidth = Math.min(340, viewport.w - 32);
-  const estimatedCardHeight = 236;
-  const gap = 48;
+  // Smoothly interpolate SVG evenodd spotlight cutout + border ring without 9999px box-shadow flicker
+  useLayoutEffect(() => {
+    if (!open || !resolvedTargetBox) return;
 
-  let cardLeft = (viewport.w - cardWidth) / 2;
-  let cardTop = (viewport.h - estimatedCardHeight) / 2;
-  let resolvedSide: "right" | "left" | "bottom" | "top" =
-    currentStep.preferredPlacement;
+    const applyRect = (rect: TargetBox) => {
+      animRectRef.current = rect;
+      if (pathRef.current) {
+        pathRef.current.setAttribute(
+          "d",
+          buildEvenOddSpotlightPath(viewport.w, viewport.h, rect)
+        );
+      }
+      if (ringRef.current) {
+        ringRef.current.style.left = `${rect.left}px`;
+        ringRef.current.style.top = `${rect.top}px`;
+        ringRef.current.style.width = `${rect.width}px`;
+        ringRef.current.style.height = `${rect.height}px`;
+      }
+    };
 
-  if (targetBox) {
-    const spaceRight = viewport.w - (targetBox.left + targetBox.width);
-    const spaceLeft = targetBox.left;
-    const spaceBottom = viewport.h - (targetBox.top + targetBox.height);
-    const spaceTop = targetBox.top;
+    const from = animRectRef.current;
+    if (!from) {
+      applyRect(resolvedTargetBox);
+      return;
+    }
 
     if (
-      resolvedSide === "right" &&
-      spaceRight < cardWidth + gap + 16 &&
-      spaceLeft >= cardWidth + gap + 16
+      Math.abs(from.left - resolvedTargetBox.left) < 0.5 &&
+      Math.abs(from.top - resolvedTargetBox.top) < 0.5 &&
+      Math.abs(from.width - resolvedTargetBox.width) < 0.5 &&
+      Math.abs(from.height - resolvedTargetBox.height) < 0.5
     ) {
-      resolvedSide = "left";
-    } else if (
-      resolvedSide === "left" &&
-      spaceLeft < cardWidth + gap + 16 &&
-      spaceRight >= cardWidth + gap + 16
-    ) {
-      resolvedSide = "right";
-    } else if (
-      (resolvedSide === "right" || resolvedSide === "left") &&
-      spaceRight < cardWidth + gap + 16 &&
-      spaceLeft < cardWidth + gap + 16
-    ) {
-      resolvedSide = spaceBottom >= estimatedCardHeight + gap ? "bottom" : "top";
-    } else if (
-      resolvedSide === "bottom" &&
-      spaceBottom < estimatedCardHeight + gap + 16 &&
-      spaceTop >= estimatedCardHeight + gap + 16
-    ) {
-      resolvedSide = "top";
+      applyRect(resolvedTargetBox);
+      return;
     }
 
-    if (resolvedSide === "right") {
-      cardLeft = Math.min(
-        viewport.w - cardWidth - 16,
-        targetBox.left + targetBox.width + gap
-      );
-      cardTop = Math.max(
-        16,
-        Math.min(
-          viewport.h - estimatedCardHeight - 16,
-          targetBox.top + targetBox.height / 2 - estimatedCardHeight / 2
-        )
-      );
-    } else if (resolvedSide === "left") {
-      cardLeft = Math.max(16, targetBox.left - cardWidth - gap);
-      cardTop = Math.max(
-        16,
-        Math.min(
-          viewport.h - estimatedCardHeight - 16,
-          targetBox.top + targetBox.height / 2 - estimatedCardHeight / 2
-        )
-      );
-    } else if (resolvedSide === "bottom") {
-      cardLeft = Math.max(
-        16,
-        Math.min(
+    if (animRafRef.current !== null) {
+      window.cancelAnimationFrame(animRafRef.current);
+      animRafRef.current = null;
+    }
+
+    const startRect = { ...from };
+    const endRect = { ...resolvedTargetBox };
+    const startTime = performance.now();
+    const duration = 260;
+
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - startTime) / duration);
+      // Cubic ease-out matching [0.16, 1, 0.3, 1] feel
+      const eased = 1 - Math.pow(1 - t, 3);
+      applyRect({
+        left: startRect.left + (endRect.left - startRect.left) * eased,
+        top: startRect.top + (endRect.top - startRect.top) * eased,
+        width: startRect.width + (endRect.width - startRect.width) * eased,
+        height: startRect.height + (endRect.height - startRect.height) * eased,
+      });
+      if (t < 1) {
+        animRafRef.current = window.requestAnimationFrame(tick);
+      } else {
+        animRafRef.current = null;
+      }
+    };
+
+    animRafRef.current = window.requestAnimationFrame(tick);
+    return () => {
+      if (animRafRef.current !== null) {
+        window.cancelAnimationFrame(animRafRef.current);
+        animRafRef.current = null;
+      }
+    };
+  }, [open, resolvedTargetBox, viewport.w, viewport.h]);
+
+  const layout = useMemo(() => {
+    const cardWidth = Math.min(340, viewport.w - 32);
+    const cardHeight = measuredCardHeight;
+    const gap = 46;
+
+    let cardLeft = (viewport.w - cardWidth) / 2;
+    let cardTop = (viewport.h - cardHeight) / 2;
+    let resolvedSide: "right" | "left" | "bottom" | "top" =
+      currentStep.preferredPlacement;
+
+    if (resolvedTargetBox) {
+      const spaceRight =
+        viewport.w - (resolvedTargetBox.left + resolvedTargetBox.width);
+      const spaceLeft = resolvedTargetBox.left;
+      const spaceBottom =
+        viewport.h - (resolvedTargetBox.top + resolvedTargetBox.height);
+      const spaceTop = resolvedTargetBox.top;
+
+      if (
+        resolvedSide === "right" &&
+        spaceRight < cardWidth + gap + 16 &&
+        spaceLeft >= cardWidth + gap + 16
+      ) {
+        resolvedSide = "left";
+      } else if (
+        resolvedSide === "left" &&
+        spaceLeft < cardWidth + gap + 16 &&
+        spaceRight >= cardWidth + gap + 16
+      ) {
+        resolvedSide = "right";
+      } else if (
+        (resolvedSide === "right" || resolvedSide === "left") &&
+        spaceRight < cardWidth + gap + 16 &&
+        spaceLeft < cardWidth + gap + 16
+      ) {
+        resolvedSide = spaceBottom >= cardHeight + gap ? "bottom" : "top";
+      } else if (
+        resolvedSide === "bottom" &&
+        spaceBottom < cardHeight + gap + 16 &&
+        spaceTop >= cardHeight + gap + 16
+      ) {
+        resolvedSide = "top";
+      }
+
+      if (resolvedSide === "right") {
+        cardLeft = Math.min(
           viewport.w - cardWidth - 16,
-          targetBox.left + targetBox.width / 2 - cardWidth / 2
-        )
-      );
-      cardTop = Math.min(
-        viewport.h - estimatedCardHeight - 16,
-        targetBox.top + targetBox.height + gap
-      );
-    } else {
-      cardLeft = Math.max(
-        16,
-        Math.min(
-          viewport.w - cardWidth - 16,
-          targetBox.left + targetBox.width / 2 - cardWidth / 2
-        )
-      );
-      cardTop = Math.max(16, targetBox.top - estimatedCardHeight - gap);
+          resolvedTargetBox.left + resolvedTargetBox.width + gap
+        );
+        cardTop = Math.max(
+          16,
+          Math.min(
+            viewport.h - cardHeight - 16,
+            resolvedTargetBox.top +
+              resolvedTargetBox.height / 2 -
+              cardHeight / 2
+          )
+        );
+      } else if (resolvedSide === "left") {
+        cardLeft = Math.max(16, resolvedTargetBox.left - cardWidth - gap);
+        cardTop = Math.max(
+          16,
+          Math.min(
+            viewport.h - cardHeight - 16,
+            resolvedTargetBox.top +
+              resolvedTargetBox.height / 2 -
+              cardHeight / 2
+          )
+        );
+      } else if (resolvedSide === "bottom") {
+        cardLeft = Math.max(
+          16,
+          Math.min(
+            viewport.w - cardWidth - 16,
+            resolvedTargetBox.left +
+              resolvedTargetBox.width / 2 -
+              cardWidth / 2
+          )
+        );
+        cardTop = Math.min(
+          viewport.h - cardHeight - 16,
+          resolvedTargetBox.top + resolvedTargetBox.height + gap
+        );
+      } else {
+        cardLeft = Math.max(
+          16,
+          Math.min(
+            viewport.w - cardWidth - 16,
+            resolvedTargetBox.left +
+              resolvedTargetBox.width / 2 -
+              cardWidth / 2
+          )
+        );
+        cardTop = Math.max(16, resolvedTargetBox.top - cardHeight - gap);
+      }
     }
-  }
 
-  // Curved directional arrow start (from card edge) -> end (to target highlight edge)
-  let arrowStart = { x: 0, y: 0 };
-  let arrowEnd = { x: 0, y: 0 };
-  let arrowControl = { x: 0, y: 0 };
-  let showArrow = false;
+    let arrowStart = { x: 0, y: 0 };
+    let arrowEnd = { x: 0, y: 0 };
+    let arrowControl = { x: 0, y: 0 };
+    let showArrow = false;
 
-  if (targetBox) {
-    showArrow = true;
-    const targetCenterY = targetBox.top + targetBox.height / 2;
-    const targetCenterX = targetBox.left + targetBox.width / 2;
+    if (resolvedTargetBox) {
+      showArrow = true;
+      const targetCenterY =
+        resolvedTargetBox.top + resolvedTargetBox.height / 2;
+      const targetCenterX =
+        resolvedTargetBox.left + resolvedTargetBox.width / 2;
 
-    if (resolvedSide === "right") {
-      const endY = Math.max(
-        targetBox.top + 14,
-        Math.min(targetBox.top + targetBox.height - 14, targetCenterY)
-      );
-      const startY = Math.max(
-        cardTop + 34,
-        Math.min(cardTop + estimatedCardHeight - 34, endY + 14)
-      );
-      arrowStart = { x: cardLeft - 6, y: startY };
-      arrowEnd = {
-        x: targetBox.left + targetBox.width + 8,
-        y: endY,
-      };
-      arrowControl = {
-        x: (arrowStart.x + arrowEnd.x) / 2,
-        y: endY,
-      };
-    } else if (resolvedSide === "left") {
-      const endY = Math.max(
-        targetBox.top + 14,
-        Math.min(targetBox.top + targetBox.height - 14, targetCenterY)
-      );
-      const startY = Math.max(
-        cardTop + 34,
-        Math.min(cardTop + estimatedCardHeight - 34, endY + 14)
-      );
-      arrowStart = { x: cardLeft + cardWidth + 6, y: startY };
-      arrowEnd = {
-        x: targetBox.left - 8,
-        y: endY,
-      };
-      arrowControl = {
-        x: (arrowStart.x + arrowEnd.x) / 2,
-        y: endY,
-      };
-    } else if (resolvedSide === "bottom") {
-      const endX = Math.max(
-        targetBox.left + 16,
-        Math.min(targetBox.left + targetBox.width - 16, targetCenterX)
-      );
-      const startX = Math.max(
-        cardLeft + 36,
-        Math.min(cardLeft + cardWidth - 36, endX + 14)
-      );
-      arrowStart = { x: startX, y: cardTop - 6 };
-      arrowEnd = {
-        x: endX,
-        y: targetBox.top + targetBox.height + 8,
-      };
-      arrowControl = {
-        x: endX,
-        y: (arrowStart.y + arrowEnd.y) / 2,
-      };
-    } else {
-      const endX = Math.max(
-        targetBox.left + 16,
-        Math.min(targetBox.left + targetBox.width - 16, targetCenterX)
-      );
-      const startX = Math.max(
-        cardLeft + 36,
-        Math.min(cardLeft + cardWidth - 36, endX + 14)
-      );
-      arrowStart = { x: startX, y: cardTop + estimatedCardHeight + 6 };
-      arrowEnd = {
-        x: endX,
-        y: targetBox.top - 8,
-      };
-      arrowControl = {
-        x: endX,
-        y: (arrowStart.y + arrowEnd.y) / 2,
-      };
+      if (resolvedSide === "right") {
+        const endY = Math.max(
+          resolvedTargetBox.top + 14,
+          Math.min(
+            resolvedTargetBox.top + resolvedTargetBox.height - 14,
+            targetCenterY
+          )
+        );
+        const startY = Math.max(
+          cardTop + 34,
+          Math.min(cardTop + cardHeight - 34, endY + 14)
+        );
+        arrowStart = { x: cardLeft - 6, y: startY };
+        arrowEnd = {
+          x: resolvedTargetBox.left + resolvedTargetBox.width + 8,
+          y: endY,
+        };
+        arrowControl = {
+          x: (arrowStart.x + arrowEnd.x) / 2,
+          y: endY,
+        };
+      } else if (resolvedSide === "left") {
+        const endY = Math.max(
+          resolvedTargetBox.top + 14,
+          Math.min(
+            resolvedTargetBox.top + resolvedTargetBox.height - 14,
+            targetCenterY
+          )
+        );
+        const startY = Math.max(
+          cardTop + 34,
+          Math.min(cardTop + cardHeight - 34, endY + 14)
+        );
+        arrowStart = { x: cardLeft + cardWidth + 6, y: startY };
+        arrowEnd = {
+          x: resolvedTargetBox.left - 8,
+          y: endY,
+        };
+        arrowControl = {
+          x: (arrowStart.x + arrowEnd.x) / 2,
+          y: endY,
+        };
+      } else if (resolvedSide === "bottom") {
+        const endX = Math.max(
+          resolvedTargetBox.left + 16,
+          Math.min(
+            resolvedTargetBox.left + resolvedTargetBox.width - 16,
+            targetCenterX
+          )
+        );
+        const startX = Math.max(
+          cardLeft + 36,
+          Math.min(cardLeft + cardWidth - 36, endX + 14)
+        );
+        arrowStart = { x: startX, y: cardTop - 6 };
+        arrowEnd = {
+          x: endX,
+          y: resolvedTargetBox.top + resolvedTargetBox.height + 8,
+        };
+        arrowControl = {
+          x: endX,
+          y: (arrowStart.y + arrowEnd.y) / 2,
+        };
+      } else {
+        const endX = Math.max(
+          resolvedTargetBox.left + 16,
+          Math.min(
+            resolvedTargetBox.left + resolvedTargetBox.width - 16,
+            targetCenterX
+          )
+        );
+        const startX = Math.max(
+          cardLeft + 36,
+          Math.min(cardLeft + cardWidth - 36, endX + 14)
+        );
+        arrowStart = { x: startX, y: cardTop + cardHeight + 6 };
+        arrowEnd = {
+          x: endX,
+          y: resolvedTargetBox.top - 8,
+        };
+        arrowControl = {
+          x: endX,
+          y: (arrowStart.y + arrowEnd.y) / 2,
+        };
+      }
     }
-  }
+
+    return {
+      cardWidth,
+      cardLeft: Math.round(cardLeft),
+      cardTop: Math.round(cardTop),
+      showArrow,
+      arrowStart,
+      arrowBodyPath: `M ${arrowStart.x.toFixed(1)} ${arrowStart.y.toFixed(1)} Q ${arrowControl.x.toFixed(1)} ${arrowControl.y.toFixed(1)} ${arrowEnd.x.toFixed(1)} ${arrowEnd.y.toFixed(1)}`,
+      arrowHeadPath: buildArrowheadPath(
+        arrowEnd.x,
+        arrowEnd.y,
+        arrowControl.x,
+        arrowControl.y
+      ),
+    };
+  }, [
+    viewport,
+    measuredCardHeight,
+    currentStep.preferredPlacement,
+    resolvedTargetBox,
+  ]);
+
+  if (typeof document === "undefined") return null;
 
   const isFirst = stepIndex === 0;
   const isLast = stepIndex === ONBOARDING_TOUR_STEPS.length - 1;
+  const initialSpotlightPath = buildEvenOddSpotlightPath(
+    viewport.w,
+    viewport.h,
+    animRectRef.current ?? resolvedTargetBox
+  );
 
   return createPortal(
     <AnimatePresence>
@@ -368,123 +611,91 @@ export const OnboardingTourOverlay: React.FC<OnboardingTourOverlayProps> = ({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-          style={{ isolation: "isolate" }}
           className="fixed inset-0 z-[105] overflow-hidden select-none"
         >
-          {/* Click-blocking backdrop + GPU-safe CSS box-shadow spotlight cutout (avoids Chromium SVG mask repaint artifacts under CustomCursor) */}
-          <div
+          {/* SVG evenodd cutout scrim: eliminates 9999px box-shadow flicker & Chromium mask artifacts */}
+          <svg
             aria-hidden="true"
-            className="pointer-events-auto fixed inset-0 overflow-hidden"
+            className="pointer-events-auto fixed inset-0 h-full w-full"
+            width={viewport.w}
+            height={viewport.h}
           >
-            {targetBox ? (
-              <motion.div
-                initial={false}
-                animate={{
-                  left: targetBox.left,
-                  top: targetBox.top,
-                  width: targetBox.width,
-                  height: targetBox.height,
-                }}
-                transition={{ type: "spring", stiffness: 360, damping: 32 }}
-                style={{
-                  transform: "translateZ(0)",
-                  willChange: "left, top, width, height",
-                  boxShadow:
-                    "0 0 0 9999px rgba(12, 12, 14, 0.44), 0 0 0 2px rgba(255, 255, 255, 0.92), 0 0 0 6px rgba(255, 255, 255, 0.22)",
-                }}
-                className="pointer-events-none fixed rounded-2xl"
-              />
-            ) : (
-              <div className="pointer-events-none fixed inset-0 bg-[rgba(12,12,14,0.44)]" />
-            )}
-          </div>
+            <path
+              ref={pathRef}
+              d={initialSpotlightPath}
+              fillRule="evenodd"
+              fill="rgba(12, 12, 14, 0.46)"
+            />
+          </svg>
 
-          {/* Curved Indicator Arrow pointing from Coach Card to Spotlight Region */}
-          {showArrow && (
-            <svg
+          {/* Clean Spotlight Ring (pure border, no 9999px shadow spread) */}
+          {resolvedTargetBox && (
+            <div
+              ref={ringRef}
+              aria-hidden="true"
+              style={{
+                left: (animRectRef.current ?? resolvedTargetBox).left,
+                top: (animRectRef.current ?? resolvedTargetBox).top,
+                width: (animRectRef.current ?? resolvedTargetBox).width,
+                height: (animRectRef.current ?? resolvedTargetBox).height,
+              }}
+              className="pointer-events-none fixed rounded-2xl border-2 border-white/90"
+            />
+          )}
+
+          {/* Crisp Single-Stroke Curved Indicator Arrow (no SVG marker glitches or black halo) */}
+          {layout.showArrow && (
+            <motion.svg
+              key={`arrow-layer-${currentStep.id}`}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              transition={{ duration: 0.2, delay: 0.05 }}
               aria-hidden="true"
               className="pointer-events-none fixed inset-0 z-10 h-full w-full overflow-visible"
               width={viewport.w}
               height={viewport.h}
-              style={{ transform: "translateZ(0)" }}
             >
-              <defs>
-                <marker
-                  id="vinylcard-tour-arrowhead-shadow"
-                  markerUnits="userSpaceOnUse"
-                  markerWidth="16"
-                  markerHeight="16"
-                  refX="11"
-                  refY="8"
-                  orient="auto"
-                >
-                  <path
-                    d="M 4 3.5 L 11 8 L 4 12.5"
-                    fill="none"
-                    stroke="#000000"
-                    strokeWidth="4"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </marker>
-                <marker
-                  id="vinylcard-tour-arrowhead"
-                  markerUnits="userSpaceOnUse"
-                  markerWidth="16"
-                  markerHeight="16"
-                  refX="11"
-                  refY="8"
-                  orient="auto"
-                >
-                  <path
-                    d="M 4 3.5 L 11 8 L 4 12.5"
-                    fill="none"
-                    stroke="#FFFFFF"
-                    strokeWidth="2.2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </marker>
-              </defs>
-              <motion.path
-                key={`arrow-shadow-${currentStep.id}`}
-                initial={{ pathLength: 0, opacity: 0 }}
-                animate={{ pathLength: 1, opacity: 0.35 }}
-                transition={{ duration: 0.32, ease: [0.16, 1, 0.3, 1] }}
-                d={`M ${arrowStart.x} ${arrowStart.y} Q ${arrowControl.x} ${arrowControl.y} ${arrowEnd.x} ${arrowEnd.y}`}
-                fill="none"
-                stroke="#000000"
-                strokeWidth="4"
-                strokeLinecap="round"
-                markerEnd="url(#vinylcard-tour-arrowhead-shadow)"
+              <circle
+                cx={layout.arrowStart.x}
+                cy={layout.arrowStart.y}
+                r="2.5"
+                fill="#FFFFFF"
+                fillOpacity="0.92"
               />
-              <motion.path
-                key={`arrow-${currentStep.id}`}
-                initial={{ pathLength: 0, opacity: 0 }}
-                animate={{ pathLength: 1, opacity: 1 }}
-                transition={{ duration: 0.32, ease: [0.16, 1, 0.3, 1] }}
-                d={`M ${arrowStart.x} ${arrowStart.y} Q ${arrowControl.x} ${arrowControl.y} ${arrowEnd.x} ${arrowEnd.y}`}
+              <path
+                d={layout.arrowBodyPath}
                 fill="none"
                 stroke="#FFFFFF"
-                strokeWidth="2.2"
+                strokeWidth="2"
                 strokeLinecap="round"
-                markerEnd="url(#vinylcard-tour-arrowhead)"
               />
-            </svg>
+              <path
+                d={layout.arrowHeadPath}
+                fill="none"
+                stroke="#FFFFFF"
+                strokeWidth="2.1"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </motion.svg>
           )}
 
-          {/* Floating Frosted Glass Coach Card */}
+          {/* Persistent Apple Music Frosted Glass Coach Card (glides smoothly without remount flicker) */}
           <motion.div
-            key={`coach-${currentStep.id}`}
-            initial={{ opacity: 0, scale: 0.96, y: 6 }}
+            ref={cardRef}
+            initial={{
+              opacity: 0,
+              scale: 0.96,
+              left: layout.cardLeft,
+              top: layout.cardTop,
+            }}
             animate={{
               opacity: 1,
               scale: 1,
-              y: 0,
-              left: cardLeft,
-              top: cardTop,
+              left: layout.cardLeft,
+              top: layout.cardTop,
             }}
-            exit={{ opacity: 0, scale: 0.96, y: 6 }}
+            exit={{ opacity: 0, scale: 0.96 }}
             transition={{
               left: { type: "spring", stiffness: 360, damping: 32 },
               top: { type: "spring", stiffness: 360, damping: 32 },
@@ -495,8 +706,7 @@ export const OnboardingTourOverlay: React.FC<OnboardingTourOverlayProps> = ({
             aria-modal="true"
             aria-label={`新手导航：${currentStep.title}`}
             style={{
-              width: cardWidth,
-              transform: "translateZ(0)",
+              width: layout.cardWidth,
               backdropFilter: "blur(60px) saturate(220%)",
               WebkitBackdropFilter: "blur(60px) saturate(220%)",
             }}
@@ -525,21 +735,25 @@ export const OnboardingTourOverlay: React.FC<OnboardingTourOverlayProps> = ({
               </button>
             </div>
 
-            {/* Title & Description */}
-            <div>
+            {/* Title, Description & Action Hint */}
+            <motion.div
+              key={`content-${currentStep.id}`}
+              initial={{ opacity: 0.45 }}
+              animate={{ opacity: 1 }}
+              transition={{ duration: 0.16 }}
+            >
               <h3 className="text-sm font-bold text-[#1D1D1F] dark:text-[#F5F5F7]">
                 {currentStep.title}
               </h3>
               <p className="mt-1.5 text-xs leading-relaxed text-[#3A3A3C] dark:text-[#D1D1D6]">
                 {currentStep.description}
               </p>
-            </div>
 
-            {/* Actionable Hint Pill-Free Strip */}
-            <div className="flex items-center gap-1.5 rounded-xl bg-black/[0.045] px-2.5 py-1.5 text-[11px] font-medium text-[#1D1D1F] dark:bg-white/[0.07] dark:text-[#F5F5F7]">
-              <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#6E6E73] dark:text-[#98989D]" />
-              <span>{currentStep.actionHint}</span>
-            </div>
+              <div className="mt-3.5 flex items-center gap-1.5 rounded-xl bg-black/[0.045] px-2.5 py-1.5 text-[11px] font-medium text-[#1D1D1F] dark:bg-white/[0.07] dark:text-[#F5F5F7]">
+                <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#6E6E73] dark:text-[#98989D]" />
+                <span>{currentStep.actionHint}</span>
+              </div>
+            </motion.div>
 
             {/* Navigation Footer */}
             <div className="flex items-center justify-between gap-2 pt-0.5">

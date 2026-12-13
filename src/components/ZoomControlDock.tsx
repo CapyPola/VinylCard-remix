@@ -133,7 +133,7 @@ export const ZoomControlDock: React.FC<ZoomControlDockProps> = ({
         ref={dockWrapRef}
         data-zoom-toolbar="true"
         className={`absolute inset-x-0 bottom-5 z-30 mx-auto w-[min(840px,94vw)] transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
-          dockCollapsed ? "pointer-events-none translate-y-[calc(100%+28px)]" : ""
+          dockCollapsed ? "pointer-events-none translate-y-[calc(100%+28px)]" : "pointer-events-auto"
         }`}
       >
         {dockShape && (

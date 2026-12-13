@@ -129,20 +129,31 @@ html.dark .am-glass-capsule {
 /* Translucent Structural Glass Card / Section */
 .am-glass-card {
   @apply backdrop-blur-[28px] backdrop-saturate-[190%];
-  background: rgba(255, 255, 255, 0.44);
-  border: 1px solid rgba(255, 255, 255, 0.65);
-  box-shadow:
-    0 4px 20px rgba(0, 0, 0, 0.03),
-    inset 0 1px 0 rgba(255, 255, 255, 0.78);
+  background: rgba(255, 255, 255, 0.48);
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.035);
 }
 
 html.dark .am-glass-card {
   @apply backdrop-blur-[28px] backdrop-saturate-[190%];
+  background: rgba(44, 44, 48, 0.46);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.24);
+}
+
+/* Theme-matched Empty / Placeholder Card with uniform 4-sided 1px border */
+.am-glass-empty {
+  @apply backdrop-blur-[28px] backdrop-saturate-[190%];
+  background: rgba(255, 255, 255, 0.44);
+  border: 1px solid rgba(0, 0, 0, 0.09);
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.03);
+}
+
+html.dark .am-glass-empty {
+  @apply backdrop-blur-[28px] backdrop-saturate-[190%];
   background: rgba(44, 44, 48, 0.44);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  box-shadow:
-    0 6px 24px rgba(0, 0, 0, 0.24),
-    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.22);
 }
 
 /* Frosted Glass Popover / Dropdown Menu (Apple Music exact style) */
@@ -164,11 +175,10 @@ html.dark .am-glass-dropdown {
   box-shadow: inset 0 0 0 1px #fff3, 0 8px 40px var(--am-dialog-shadow);
 }
 
-/* Frosted Glass Input & Textarea (clean 0.5px border, no outer shadow/ring effects) */
+/* Unified Recessed Input, Textarea & Select Trigger (matches FluidSegmentedControl track) */
 .am-glass-input {
-  @apply backdrop-blur-[32px] backdrop-saturate-[200%];
-  background: rgba(255, 255, 255, 0.46);
-  border: 0.5px solid rgba(0, 0, 0, 0.15);
+  background: rgba(0, 0, 0, 0.05);
+  border: 0.5px solid transparent;
   box-shadow: none;
   color: #1d1d1f;
   transition: border-color 160ms cubic-bezier(0.16, 1, 0.3, 1),
@@ -176,38 +186,99 @@ html.dark .am-glass-dropdown {
 }
 
 .am-glass-input:hover {
-  background: rgba(255, 255, 255, 0.64);
-  border-color: rgba(0, 0, 0, 0.24);
+  background: rgba(0, 0, 0, 0.075);
+  border-color: transparent;
   box-shadow: none;
 }
 
 .am-glass-input:focus,
 .am-glass-input:focus-within {
-  background: rgba(255, 255, 255, 0.78);
-  border-color: rgba(0, 0, 0, 0.36);
+  background: rgba(0, 0, 0, 0.085);
+  border-color: rgba(0, 0, 0, 0.18);
   box-shadow: none;
   outline: none;
 }
 
 html.dark .am-glass-input {
-  background: rgba(48, 48, 52, 0.46);
-  border: 0.5px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.08);
+  border: 0.5px solid transparent;
   box-shadow: none;
   color: #f5f5f7;
 }
 
 html.dark .am-glass-input:hover {
-  background: rgba(58, 58, 62, 0.6);
-  border-color: rgba(255, 255, 255, 0.26);
+  background: rgba(255, 255, 255, 0.11);
+  border-color: transparent;
   box-shadow: none;
 }
 
 html.dark .am-glass-input:focus,
 html.dark .am-glass-input:focus-within {
-  background: rgba(58, 58, 62, 0.74);
-  border-color: rgba(255, 255, 255, 0.4);
+  background: rgba(255, 255, 255, 0.13);
+  border-color: rgba(255, 255, 255, 0.24);
   box-shadow: none;
   outline: none;
+}
+
+/* Fused Input + Confirm Button Bar (Unified 36px height & 12px radius) */
+.am-glass-input-group {
+  display: flex;
+  align-items: stretch;
+  height: 36px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: rgba(0, 0, 0, 0.05);
+  box-shadow: inset 0 0 0 0.5px transparent;
+  transition: box-shadow 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.am-glass-input-group:hover {
+  background: rgba(0, 0, 0, 0.075);
+}
+
+.am-glass-input-group:focus-within {
+  background: rgba(0, 0, 0, 0.085);
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.2);
+}
+
+html.dark .am-glass-input-group {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+html.dark .am-glass-input-group:hover {
+  background: rgba(255, 255, 255, 0.11);
+}
+
+html.dark .am-glass-input-group:focus-within {
+  background: rgba(255, 255, 255, 0.13);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.26);
+}
+
+.am-glass-input-group-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 36px;
+  border: none;
+  border-radius: 0;
+  margin: 0;
+  background: #1d1d1f;
+  color: #ffffff;
+  transition: background-color 140ms ease, opacity 140ms ease;
+}
+
+.am-glass-input-group-btn:hover:not(:disabled) {
+  background: #000000;
+}
+
+html.dark .am-glass-input-group-btn {
+  background: #f5f5f7;
+  color: #1d1d1f;
+}
+
+html.dark .am-glass-input-group-btn:hover:not(:disabled) {
+  background: #ffffff;
 }
 
 textarea.am-glass-input::-webkit-resizer {
@@ -400,6 +471,35 @@ html.dark .am-glass-modal {
   font-variant-numeric: tabular-nums;
 }
 
+@keyframes vc-admin-rainbow-shift {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+.vc-title-admin-border {
+  background: linear-gradient(
+    115deg,
+    #ff3b30,
+    #ff9500,
+    #ffcc00,
+    #34c759,
+    #00c7be,
+    #007aff,
+    #af52de,
+    #ff2d55,
+    #ff3b30
+  );
+  background-size: 280% 280%;
+  animation: vc-admin-rainbow-shift 3.6s linear infinite;
+}
+
 @media (pointer: fine) {
   *,
   *:hover,
@@ -456,3 +556,2015 @@ html.dark .am-glass-modal {
     box-shadow: none !important;
   }
 }
+
+/* Twikoo Comment System — Seamless Apple Liquid Glass + Desktop Split & Normal Comment Feed */
+.vc-feedback-grid {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+  width: 100%;
+  gap: 20px;
+  min-height: 560px;
+}
+
+.vc-twikoo-theme .twikoo {
+  color: #1d1d1f;
+  font-family: var(--font-sans);
+  background: transparent;
+}
+
+html.dark .vc-twikoo-theme .twikoo {
+  color: #f5f5f7;
+}
+
+.vc-twikoo-theme .twikoo .tk-submit {
+  background: transparent;
+}
+
+.vc-twikoo-theme .twikoo .tk-meta-input {
+  gap: 8px;
+}
+
+/* Always preserve flex row inside comment cards so .tk-main never collapses */
+.vc-twikoo-theme .twikoo .tk-comment {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: flex-start;
+  word-break: break-word !important;
+  overflow-wrap: anywhere;
+}
+
+.vc-twikoo-theme .twikoo .tk-main {
+  flex: 1 1 0% !important;
+  width: auto !important;
+  min-width: 0 !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-comments-container .tk-row {
+  align-items: flex-start;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.vc-twikoo-theme .twikoo .tk-comments-container .tk-meta {
+  min-width: 0;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 4px 6px;
+}
+
+.vc-twikoo-theme .twikoo .tk-comments-container .tk-actions {
+  margin-left: 0;
+  white-space: nowrap;
+}
+
+/* Permanently hide Twikoo ordinary-user self-delete trash button (admins delete via admin controls) */
+.vc-twikoo-theme .twikoo [data-vc-user-trash="true"],
+.vc-twikoo-theme .twikoo .tk-action .tk-action-link:has(svg[viewBox*="448"]),
+.vc-twikoo-theme .twikoo .tk-action .tk-action-link:has(svg[viewbox*="448"]),
+/* Hide inline admin actions & delete buttons unless logged in as Twikoo admin */
+.vc-twikoo-theme:not(.vc-twikoo-is-admin) .twikoo [data-vc-delete-btn="true"],
+.vc-twikoo-theme:not(.vc-twikoo-is-admin) .twikoo .tk-comments-container .tk-actions {
+  display: none !important;
+  pointer-events: none !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-comments-container .tk-action {
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.vc-twikoo-theme .twikoo .tk-admin-container {
+  position: absolute;
+  top: 52px;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: auto !important;
+  z-index: 40;
+  border-radius: 24px;
+}
+
+@media (min-width: 1024px) {
+  .vc-feedback-grid {
+    display: grid;
+    grid-template-columns: minmax(320px, 376px) minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    column-gap: 40px;
+    row-gap: 16px;
+    align-items: start;
+    min-height: 560px;
+  }
+
+  .vc-feedback-left-head {
+    grid-column: 1;
+    grid-row: 1;
+    min-width: 0;
+  }
+
+  .vc-twikoo-theme,
+  .vc-twikoo-theme > #twikoo-feedback-root,
+  .vc-twikoo-theme .twikoo,
+  .vc-twikoo-theme .twikoo .tk-comments {
+    display: contents !important;
+  }
+
+  .vc-twikoo-theme .twikoo .tk-comments > .tk-submit {
+    grid-column: 1;
+    grid-row: 2;
+    align-self: start;
+    position: sticky;
+    top: 16px;
+    z-index: 5;
+    margin-top: 0 !important;
+    min-width: 0;
+  }
+
+  .vc-twikoo-theme .twikoo .tk-comments > .tk-submit .tk-avatar {
+    width: 2.25rem;
+    height: 2.25rem;
+    margin-right: 0.75rem;
+  }
+
+  .vc-twikoo-theme .twikoo .tk-comments > .tk-submit .tk-avatar .tk-avatar-img {
+    height: 2.25rem;
+    line-height: 2.25rem;
+  }
+
+  .vc-twikoo-theme .twikoo .tk-comments > .tk-submit .tk-row.actions,
+  .vc-twikoo-theme .twikoo .tk-comments > .tk-submit .tk-preview-container {
+    margin-left: 3rem !important;
+  }
+
+  .vc-twikoo-theme .twikoo .tk-comments > .tk-submit .tk-meta-input {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .vc-twikoo-theme .twikoo .tk-comments > .tk-submit .tk-meta-input .tk-input {
+    width: 100% !important;
+    margin-left: 0 !important;
+    margin-top: 0 !important;
+  }
+
+  .vc-twikoo-theme .twikoo .tk-comments > .tk-error {
+    grid-column: 2;
+    grid-row: 1;
+    align-self: start;
+  }
+
+  .vc-twikoo-theme .twikoo .tk-comments-container {
+    grid-column: 2;
+    grid-row: 1 / 3;
+    min-width: 0;
+    align-self: stretch;
+    width: 100%;
+  }
+
+  .vc-twikoo-theme .twikoo .tk-footer {
+    display: none !important;
+  }
+}
+
+/* Twikoo Inputs & Textareas — Unified with .am-glass-input & FluidSegmentedControl track */
+.vc-twikoo-theme .twikoo .tk-input--group,
+.vc-twikoo-theme .twikoo .el-input-group {
+  display: flex !important;
+  align-items: stretch !important;
+  height: 36px !important;
+  min-height: 36px !important;
+  border-radius: 12px !important;
+  overflow: hidden !important;
+  border: 0.5px solid transparent !important;
+  background: rgba(0, 0, 0, 0.05) !important;
+  box-shadow: none !important;
+  transition: border-color 160ms ease, background-color 160ms ease;
+}
+
+.vc-twikoo-theme .twikoo .tk-input--group:hover,
+.vc-twikoo-theme .twikoo .el-input-group:hover {
+  background: rgba(0, 0, 0, 0.075) !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-input--group:focus-within,
+.vc-twikoo-theme .twikoo .el-input-group:focus-within {
+  border-color: rgba(0, 0, 0, 0.18) !important;
+  background: rgba(0, 0, 0, 0.085) !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-input--group,
+html.dark .vc-twikoo-theme .twikoo .el-input-group {
+  border-color: transparent !important;
+  background: rgba(255, 255, 255, 0.08) !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-input--group:hover,
+html.dark .vc-twikoo-theme .twikoo .el-input-group:hover {
+  background: rgba(255, 255, 255, 0.11) !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-input--group:focus-within,
+html.dark .vc-twikoo-theme .twikoo .el-input-group:focus-within {
+  border-color: rgba(255, 255, 255, 0.24) !important;
+  background: rgba(255, 255, 255, 0.13) !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-input-group__prepend,
+.vc-twikoo-theme .twikoo .el-input-group__prepend,
+.vc-twikoo-theme .twikoo .tk-input-group__append,
+.vc-twikoo-theme .twikoo .el-input-group__append {
+  align-self: stretch !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  height: auto !important;
+  min-height: 100% !important;
+  margin: 0 !important;
+  border: none !important;
+  border-radius: 0 !important;
+  padding: 0 12px !important;
+  font-size: 12px !important;
+  font-weight: 500 !important;
+  line-height: 1 !important;
+  flex-shrink: 0 !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-input-group__prepend,
+.vc-twikoo-theme .twikoo .el-input-group__prepend {
+  border-right: 0.5px solid rgba(0, 0, 0, 0.08) !important;
+  background: rgba(0, 0, 0, 0.04) !important;
+  color: #6e6e73 !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-input-group__append,
+.vc-twikoo-theme .twikoo .el-input-group__append {
+  border-left: 0.5px solid rgba(0, 0, 0, 0.08) !important;
+  background: rgba(0, 0, 0, 0.04) !important;
+  color: #6e6e73 !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-input-group__prepend,
+html.dark .vc-twikoo-theme .twikoo .el-input-group__prepend {
+  border-right-color: rgba(255, 255, 255, 0.09) !important;
+  background: rgba(255, 255, 255, 0.05) !important;
+  color: #98989d !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-input-group__append,
+html.dark .vc-twikoo-theme .twikoo .el-input-group__append {
+  border-left-color: rgba(255, 255, 255, 0.09) !important;
+  background: rgba(255, 255, 255, 0.05) !important;
+  color: #98989d !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-input:not(.tk-textarea) .tk-input__inner,
+.vc-twikoo-theme .twikoo .el-input__inner {
+  border: none !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  color: #1d1d1f !important;
+  font-size: 13px !important;
+  height: 36px !important;
+  min-height: 36px !important;
+  line-height: 36px !important;
+  padding: 0 12px !important;
+  flex: 1 1 0% !important;
+  min-width: 0 !important;
+  box-shadow: none !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-input__inner::placeholder,
+.vc-twikoo-theme .twikoo .el-input__inner::placeholder,
+.vc-twikoo-theme .twikoo .tk-textarea__inner::placeholder,
+.vc-twikoo-theme .twikoo .el-textarea__inner::placeholder {
+  color: #86868b !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-input:not(.tk-textarea) .tk-input__inner,
+html.dark .vc-twikoo-theme .twikoo .el-input__inner {
+  color: #f5f5f7 !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-input__inner::placeholder,
+html.dark .vc-twikoo-theme .twikoo .el-input__inner::placeholder,
+html.dark .vc-twikoo-theme .twikoo .tk-textarea__inner::placeholder,
+html.dark .vc-twikoo-theme .twikoo .el-textarea__inner::placeholder {
+  color: #8e8e93 !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-input:not(.tk-input--group):not(.tk-textarea) .tk-input__inner {
+  border-radius: 12px !important;
+  border: 0.5px solid transparent !important;
+  background: rgba(0, 0, 0, 0.05) !important;
+  padding: 0 12px !important;
+  transition: border-color 160ms ease, background-color 160ms ease;
+}
+
+.vc-twikoo-theme .twikoo .tk-input:not(.tk-input--group):not(.tk-textarea) .tk-input__inner:hover {
+  background: rgba(0, 0, 0, 0.075) !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-input:not(.tk-input--group):not(.tk-textarea) .tk-input__inner:focus {
+  border-color: rgba(0, 0, 0, 0.18) !important;
+  background: rgba(0, 0, 0, 0.085) !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-input:not(.tk-input--group):not(.tk-textarea) .tk-input__inner {
+  background: rgba(255, 255, 255, 0.08) !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-input:not(.tk-input--group):not(.tk-textarea) .tk-input__inner:hover {
+  background: rgba(255, 255, 255, 0.11) !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-input:not(.tk-input--group):not(.tk-textarea) .tk-input__inner:focus {
+  border-color: rgba(255, 255, 255, 0.24) !important;
+  background: rgba(255, 255, 255, 0.13) !important;
+}
+
+/* Textarea — Matches GlassTextarea padding, auto-height & curved SVG corner handle */
+.vc-twikoo-theme .twikoo .tk-textarea {
+  position: relative !important;
+  display: block !important;
+  width: 100% !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-textarea__inner,
+.vc-twikoo-theme .twikoo .el-textarea__inner {
+  display: block !important;
+  width: 100% !important;
+  border-radius: 12px !important;
+  border: 0.5px solid transparent !important;
+  background: rgba(0, 0, 0, 0.05) !important;
+  color: #1d1d1f !important;
+  padding: 8px 14px 22px 14px !important;
+  font-size: 14px !important;
+  line-height: 20px !important;
+  min-height: 70px !important;
+  height: auto;
+  resize: none !important;
+  box-shadow: none !important;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  transition: border-color 160ms ease, background-color 160ms ease;
+}
+
+.vc-twikoo-theme .twikoo .tk-textarea__inner::-webkit-scrollbar,
+.vc-twikoo-theme .twikoo .el-textarea__inner::-webkit-scrollbar {
+  display: none;
+}
+
+.vc-twikoo-theme .twikoo .tk-textarea__inner::-webkit-resizer,
+.vc-twikoo-theme .twikoo .el-textarea__inner::-webkit-resizer {
+  display: none !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-textarea__inner:hover,
+.vc-twikoo-theme .twikoo .el-textarea__inner:hover {
+  background: rgba(0, 0, 0, 0.075) !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-textarea__inner:focus,
+.vc-twikoo-theme .twikoo .el-textarea__inner:focus {
+  border-color: rgba(0, 0, 0, 0.18) !important;
+  background: rgba(0, 0, 0, 0.085) !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-textarea__inner,
+html.dark .vc-twikoo-theme .twikoo .el-textarea__inner {
+  border-color: transparent !important;
+  background: rgba(255, 255, 255, 0.08) !important;
+  color: #f5f5f7 !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-textarea__inner:hover,
+html.dark .vc-twikoo-theme .twikoo .el-textarea__inner:hover {
+  background: rgba(255, 255, 255, 0.11) !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-textarea__inner:focus,
+html.dark .vc-twikoo-theme .twikoo .el-textarea__inner:focus {
+  border-color: rgba(255, 255, 255, 0.24) !important;
+  background: rgba(255, 255, 255, 0.13) !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-input__count {
+  color: #86868b !important;
+  bottom: 5px !important;
+  right: 24px !important;
+  font-size: 11px !important;
+  line-height: 14px !important;
+  pointer-events: none;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-input__count {
+  color: #8e8e93 !important;
+}
+
+.vc-twikoo-theme .vc-tk-resizer {
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  width: 14px;
+  height: 14px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  cursor: ns-resize;
+  color: rgba(0, 0, 0, 0.28);
+  transition: color 140ms ease;
+  z-index: 3;
+}
+
+.vc-twikoo-theme .vc-tk-resizer svg,
+.vc-twikoo-theme .vc-tk-resizer path {
+  fill: none !important;
+  width: 10px !important;
+  height: 10px !important;
+}
+
+.vc-twikoo-theme .vc-tk-resizer:hover {
+  color: rgba(0, 0, 0, 0.55);
+}
+
+html.dark .vc-twikoo-theme .vc-tk-resizer {
+  color: rgba(255, 255, 255, 0.3);
+}
+
+html.dark .vc-twikoo-theme .vc-tk-resizer:hover {
+  color: rgba(255, 255, 255, 0.6);
+}
+
+/* Action Bar, Unified 36px Icon Buttons & Frosted Glass OwO Emoji Picker */
+.vc-twikoo-theme .twikoo .tk-row.actions {
+  display: flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+  flex-wrap: nowrap !important;
+  position: relative !important;
+  margin-top: 12px !important;
+  margin-bottom: 12px !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-row-actions-start {
+  display: flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+  flex: 1 1 auto !important;
+  min-width: 0;
+}
+
+.vc-twikoo-theme .twikoo .tk-row.actions .tk-button + .tk-button {
+  margin-left: 0 !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-submit-action-icon {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 36px !important;
+  height: 36px !important;
+  min-width: 36px !important;
+  min-height: 36px !important;
+  margin-right: 0 !important;
+  margin-left: 0 !important;
+  padding: 0 !important;
+  border-radius: 9999px !important;
+  border: 0.5px solid rgba(0, 0, 0, 0.22) !important;
+  background: transparent !important;
+  color: #1d1d1f !important;
+  flex-shrink: 0 !important;
+  line-height: 1 !important;
+  box-sizing: border-box !important;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-submit-action-icon.OwO {
+  position: static !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-submit-action-icon.__markdown {
+  color: #1d1d1f !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-submit-action-icon:hover {
+  background: rgba(0, 0, 0, 0.05) !important;
+  border-color: rgba(0, 0, 0, 0.34) !important;
+  color: #1d1d1f !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-submit-action-icon,
+html.dark .vc-twikoo-theme .twikoo .tk-submit-action-icon.__markdown {
+  border-color: rgba(255, 255, 255, 0.24) !important;
+  color: #f5f5f7 !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-submit-action-icon:hover,
+html.dark .vc-twikoo-theme .twikoo .tk-submit-action-icon.__markdown:hover {
+  background: rgba(255, 255, 255, 0.08) !important;
+  border-color: rgba(255, 255, 255, 0.38) !important;
+  color: #f5f5f7 !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-submit-action-icon .OwO-logo {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 16px !important;
+  height: 16px !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-submit-action-icon .tk-icon {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 16px !important;
+  height: 16px !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-submit-action-icon svg,
+.vc-twikoo-theme .twikoo .tk-submit-action-icon .OwO-logo svg,
+.vc-twikoo-theme .twikoo .tk-submit-action-icon .tk-icon svg {
+  width: 16px !important;
+  height: 16px !important;
+  max-width: 16px !important;
+  max-height: 16px !important;
+  flex-shrink: 0 !important;
+  display: block !important;
+  opacity: 1 !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-submit-action-icon:hover svg {
+  opacity: 1 !important;
+}
+
+/* OwO Emoji Popover — Matches .am-glass-dropdown Frosted Glass with Open/Close Transition */
+.vc-twikoo-theme .twikoo .OwO .OwO-body {
+  display: block !important;
+  position: absolute !important;
+  top: calc(100% + 8px) !important;
+  left: 0 !important;
+  right: 0 !important;
+  max-width: 100% !important;
+  z-index: 60 !important;
+  border-radius: 16px !important;
+  overflow: hidden !important;
+  backdrop-filter: blur(60px) saturate(220%) !important;
+  -webkit-backdrop-filter: blur(60px) saturate(220%) !important;
+  background: rgba(255, 255, 255, 0.52) !important;
+  border: 0.5px solid rgba(0, 0, 0, 0.2) !important;
+  box-shadow: inset 0 0 0 1px #fff3, 0 8px 40px var(--am-dialog-shadow) !important;
+  color: #1d1d1f !important;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(-6px) scale(0.97);
+  transform-origin: top left;
+  transition:
+    opacity 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    visibility 0s linear 180ms;
+}
+
+.vc-twikoo-theme .twikoo .OwO.OwO-open .OwO-body {
+  display: block !important;
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translateY(0) scale(1);
+  transition:
+    opacity 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    visibility 0s linear 0s;
+}
+
+html.dark .vc-twikoo-theme .twikoo .OwO .OwO-body {
+  background: rgba(34, 34, 38, 0.56) !important;
+  border: 0.5px solid rgba(255, 255, 255, 0.2) !important;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14), 0 8px 40px var(--am-dialog-shadow) !important;
+  color: #f5f5f7 !important;
+}
+
+.vc-twikoo-theme .twikoo .OwO .OwO-body .OwO-items {
+  padding: 10px !important;
+  max-height: 220px;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.vc-twikoo-theme .twikoo .OwO .OwO-body .OwO-items::-webkit-scrollbar {
+  display: none;
+}
+
+.vc-twikoo-theme .twikoo .OwO .OwO-body .OwO-items .OwO-item {
+  border-radius: 8px !important;
+  color: #1d1d1f !important;
+  transition: background-color 140ms ease, transform 140ms ease !important;
+}
+
+.vc-twikoo-theme .twikoo .OwO .OwO-body .OwO-items .OwO-item:hover {
+  background: rgba(0, 0, 0, 0.08) !important;
+  box-shadow: none !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .OwO .OwO-body .OwO-items .OwO-item {
+  color: #f5f5f7 !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .OwO .OwO-body .OwO-items .OwO-item:hover {
+  background: rgba(255, 255, 255, 0.14) !important;
+}
+
+.vc-twikoo-theme .twikoo .OwO .OwO-body .OwO-bar {
+  border-top: 0.5px solid rgba(0, 0, 0, 0.1) !important;
+  background: rgba(0, 0, 0, 0.035) !important;
+  border-radius: 0 !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .OwO .OwO-body .OwO-bar {
+  border-top-color: rgba(255, 255, 255, 0.12) !important;
+  background: rgba(255, 255, 255, 0.05) !important;
+}
+
+.vc-twikoo-theme .twikoo .OwO .OwO-body .OwO-bar .OwO-packages {
+  display: flex !important;
+  flex-wrap: nowrap !important;
+  overflow-x: auto;
+  padding: 5px 6px !important;
+  gap: 4px;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.vc-twikoo-theme .twikoo .OwO .OwO-body .OwO-bar .OwO-packages::-webkit-scrollbar {
+  display: none;
+}
+
+.vc-twikoo-theme .twikoo .OwO .OwO-body .OwO-bar .OwO-packages li {
+  border-radius: 8px !important;
+  margin-right: 0 !important;
+  padding: 0 10px !important;
+  font-size: 12px !important;
+  font-weight: 500 !important;
+  line-height: 28px !important;
+  color: #6e6e73 !important;
+  white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease !important;
+}
+
+.vc-twikoo-theme .twikoo .OwO .OwO-body .OwO-bar .OwO-packages li:first-child {
+  border-radius: 8px !important;
+}
+
+.vc-twikoo-theme .twikoo .OwO .OwO-body .OwO-bar .OwO-packages li:hover,
+.vc-twikoo-theme .twikoo .OwO .OwO-body .OwO-bar .OwO-packages .OwO-package-active {
+  background: rgba(0, 0, 0, 0.08) !important;
+  color: #1d1d1f !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .OwO .OwO-body .OwO-bar .OwO-packages li {
+  color: #98989d !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .OwO .OwO-body .OwO-bar .OwO-packages li:hover,
+html.dark .vc-twikoo-theme .twikoo .OwO .OwO-body .OwO-bar .OwO-packages .OwO-package-active {
+  background: rgba(255, 255, 255, 0.14) !important;
+  color: #f5f5f7 !important;
+}
+
+.vc-twikoo-theme .twikoo .OwO .tk-owo-preview-panel {
+  border-radius: 14px !important;
+  backdrop-filter: blur(60px) saturate(220%) !important;
+  -webkit-backdrop-filter: blur(60px) saturate(220%) !important;
+  background: rgba(255, 255, 255, 0.56) !important;
+  border: 0.5px solid rgba(0, 0, 0, 0.2) !important;
+  box-shadow: inset 0 0 0 1px #fff3, 0 8px 40px var(--am-dialog-shadow) !important;
+  bottom: calc(100% + 8px) !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .OwO .tk-owo-preview-panel {
+  background: rgba(34, 34, 38, 0.62) !important;
+  border-color: rgba(255, 255, 255, 0.2) !important;
+}
+
+/* Fused Comment Search Bar (v-show controlled; Input + Search Button seamlessly joined at 36px) */
+.vc-twikoo-theme .twikoo .tk-comments-search {
+  display: flex;
+  flex-wrap: nowrap !important;
+  align-items: stretch !important;
+  gap: 0 !important;
+  height: 36px !important;
+  min-height: 36px !important;
+  margin-bottom: 14px !important;
+  border-radius: 12px !important;
+  overflow: hidden !important;
+  border: 0.5px solid transparent !important;
+  background: rgba(0, 0, 0, 0.05) !important;
+  transition: border-color 160ms ease, background-color 160ms ease;
+}
+
+.vc-twikoo-theme .twikoo .tk-comments-search:hover {
+  background: rgba(0, 0, 0, 0.075) !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-comments-search:focus-within {
+  border-color: rgba(0, 0, 0, 0.18) !important;
+  background: rgba(0, 0, 0, 0.085) !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-comments-search {
+  background: rgba(255, 255, 255, 0.08) !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-comments-search:hover {
+  background: rgba(255, 255, 255, 0.11) !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-comments-search:focus-within {
+  border-color: rgba(255, 255, 255, 0.24) !important;
+  background: rgba(255, 255, 255, 0.13) !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-comments-search .tk-input {
+  flex: 1 1 0% !important;
+  min-width: 0 !important;
+  width: auto !important;
+  height: 100% !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-comments-search .tk-input:not(.tk-input--group):not(.tk-textarea) .tk-input__inner,
+.vc-twikoo-theme .twikoo .tk-comments-search .tk-input:not(.tk-input--group):not(.tk-textarea) .tk-input__inner:hover,
+.vc-twikoo-theme .twikoo .tk-comments-search .tk-input:not(.tk-input--group):not(.tk-textarea) .tk-input__inner:focus,
+html.dark .vc-twikoo-theme .twikoo .tk-comments-search .tk-input:not(.tk-input--group):not(.tk-textarea) .tk-input__inner,
+html.dark .vc-twikoo-theme .twikoo .tk-comments-search .tk-input:not(.tk-input--group):not(.tk-textarea) .tk-input__inner:hover,
+html.dark .vc-twikoo-theme .twikoo .tk-comments-search .tk-input:not(.tk-input--group):not(.tk-textarea) .tk-input__inner:focus {
+  border: none !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  height: 100% !important;
+  min-height: 100% !important;
+  line-height: 36px !important;
+  padding: 0 12px !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-comments-search .tk-button {
+  flex: 0 0 auto !important;
+  height: 100% !important;
+  min-height: 100% !important;
+  margin: 0 !important;
+  border-radius: 0 !important;
+  border: none !important;
+  padding: 0 16px !important;
+}
+
+/* Twikoo Buttons, Icons & Interactive Links — Unified 36px Height & Monochrome Theme */
+.vc-twikoo-theme .twikoo .tk-button,
+.vc-twikoo-theme .twikoo .el-button {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 6px;
+  border-radius: 9999px !important;
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  height: 36px !important;
+  line-height: 1 !important;
+  padding: 0 16px !important;
+  border: 0.5px solid rgba(0, 0, 0, 0.22) !important;
+  background: transparent !important;
+  color: #1d1d1f !important;
+  transition: background-color 140ms ease, border-color 140ms ease, opacity 140ms ease !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-button:hover:not(:disabled):not(.is-disabled),
+.vc-twikoo-theme .twikoo .el-button:hover:not(:disabled):not(.is-disabled) {
+  background: rgba(0, 0, 0, 0.05) !important;
+  border-color: rgba(0, 0, 0, 0.34) !important;
+  color: #1d1d1f !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-button,
+html.dark .vc-twikoo-theme .twikoo .el-button {
+  border-color: rgba(255, 255, 255, 0.24) !important;
+  color: #f5f5f7 !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-button:hover:not(:disabled):not(.is-disabled),
+html.dark .vc-twikoo-theme .twikoo .el-button:hover:not(:disabled):not(.is-disabled) {
+  background: rgba(255, 255, 255, 0.08) !important;
+  border-color: rgba(255, 255, 255, 0.38) !important;
+  color: #f5f5f7 !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-button--primary,
+.vc-twikoo-theme .twikoo .el-button--primary {
+  background: #1d1d1f !important;
+  border-color: #1d1d1f !important;
+  color: #ffffff !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-button--primary:hover:not(:disabled):not(.is-disabled),
+.vc-twikoo-theme .twikoo .el-button--primary:hover:not(:disabled):not(.is-disabled) {
+  background: #000000 !important;
+  border-color: #000000 !important;
+  color: #ffffff !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-button--primary.is-disabled,
+.vc-twikoo-theme .twikoo .tk-button--primary:disabled {
+  background: #1d1d1f !important;
+  border-color: #1d1d1f !important;
+  color: #ffffff !important;
+  opacity: 0.38 !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-button--primary,
+html.dark .vc-twikoo-theme .twikoo .el-button--primary {
+  background: #f5f5f7 !important;
+  border-color: #f5f5f7 !important;
+  color: #1d1d1f !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-button--primary:hover:not(:disabled):not(.is-disabled),
+html.dark .vc-twikoo-theme .twikoo .el-button--primary:hover:not(:disabled):not(.is-disabled) {
+  background: #ffffff !important;
+  border-color: #ffffff !important;
+  color: #1d1d1f !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-button--primary.is-disabled,
+html.dark .vc-twikoo-theme .twikoo .tk-button--primary:disabled {
+  background: #f5f5f7 !important;
+  border-color: #f5f5f7 !important;
+  color: #1d1d1f !important;
+  opacity: 0.38 !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-button--text {
+  border-color: transparent !important;
+  background: transparent !important;
+  color: #6e6e73 !important;
+  height: 28px !important;
+  padding: 0 8px !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-button--text:hover:not(:disabled) {
+  background: rgba(0, 0, 0, 0.05) !important;
+  color: #1d1d1f !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-button--text {
+  color: #98989d !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-button--text:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08) !important;
+  color: #f5f5f7 !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-action-link,
+.vc-twikoo-theme .twikoo .tk-action-icon,
+.vc-twikoo-theme .twikoo .tk-actions button,
+.vc-twikoo-theme .twikoo .tk-ruser,
+.vc-twikoo-theme .twikoo .tk-expand {
+  color: #6e6e73 !important;
+  transition: color 140ms ease, opacity 140ms ease, background-color 140ms ease;
+}
+
+.vc-twikoo-theme .twikoo .tk-action-link:hover,
+.vc-twikoo-theme .twikoo .tk-action-link:hover .tk-action-icon,
+.vc-twikoo-theme .twikoo .tk-action-link.tk-liked,
+.vc-twikoo-theme .twikoo .tk-action-link.tk-liked .tk-action-icon,
+.vc-twikoo-theme .twikoo .tk-action-link.tk-disliked,
+.vc-twikoo-theme .twikoo .tk-action-link.tk-disliked .tk-action-icon,
+.vc-twikoo-theme .twikoo .tk-actions button:hover,
+.vc-twikoo-theme .twikoo .tk-nick-link:hover,
+.vc-twikoo-theme .twikoo .tk-ruser:hover,
+.vc-twikoo-theme .twikoo .tk-expand:hover {
+  color: #1d1d1f !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-action-link,
+html.dark .vc-twikoo-theme .twikoo .tk-action-icon,
+html.dark .vc-twikoo-theme .twikoo .tk-actions button,
+html.dark .vc-twikoo-theme .twikoo .tk-ruser,
+html.dark .vc-twikoo-theme .twikoo .tk-expand {
+  color: #98989d !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-action-link:hover,
+html.dark .vc-twikoo-theme .twikoo .tk-action-link:hover .tk-action-icon,
+html.dark .vc-twikoo-theme .twikoo .tk-action-link.tk-liked,
+html.dark .vc-twikoo-theme .twikoo .tk-action-link.tk-liked .tk-action-icon,
+html.dark .vc-twikoo-theme .twikoo .tk-action-link.tk-disliked,
+html.dark .vc-twikoo-theme .twikoo .tk-action-link.tk-disliked .tk-action-icon,
+html.dark .vc-twikoo-theme .twikoo .tk-actions button:hover,
+html.dark .vc-twikoo-theme .twikoo .tk-nick-link:hover,
+html.dark .vc-twikoo-theme .twikoo .tk-ruser:hover,
+html.dark .vc-twikoo-theme .twikoo .tk-expand:hover {
+  color: #f5f5f7 !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-sort-item {
+  color: #6e6e73 !important;
+  font-weight: 500;
+  padding: 4px 8px;
+  border-radius: 9999px;
+  transition: color 140ms ease, background-color 140ms ease;
+}
+
+.vc-twikoo-theme .twikoo .tk-sort-item:hover {
+  color: #1d1d1f !important;
+  background: rgba(0, 0, 0, 0.05);
+}
+
+.vc-twikoo-theme .twikoo .tk-sort-item.__active {
+  color: #1d1d1f !important;
+  background: rgba(0, 0, 0, 0.08);
+  font-weight: 600;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-sort-item {
+  color: #98989d !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-sort-item:hover {
+  color: #f5f5f7 !important;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-sort-item.__active {
+  color: #f5f5f7 !important;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.vc-twikoo-theme .twikoo .tk-icon.__comments {
+  color: #6e6e73 !important;
+  transition: color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.vc-twikoo-theme .twikoo .tk-icon.__comments:hover {
+  color: #1d1d1f !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-icon.__comments.__active {
+  color: #ffffff !important;
+  background: #1d1d1f !important;
+  box-shadow: 0 0 0 0.25rem #1d1d1f !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-icon.__comments {
+  color: #98989d !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-icon.__comments:hover {
+  color: #f5f5f7 !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-icon.__comments.__active {
+  color: #1d1d1f !important;
+  background: #f5f5f7 !important;
+  box-shadow: 0 0 0 0.25rem #f5f5f7 !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-expand-wrap {
+  display: flex;
+  justify-content: center;
+  padding-top: 6px;
+}
+
+.vc-twikoo-theme .twikoo .tk-expand {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 36px;
+  border-radius: 9999px;
+  border: 0.5px solid rgba(0, 0, 0, 0.22);
+  padding: 0 18px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.vc-twikoo-theme .twikoo .tk-expand:hover {
+  background: rgba(0, 0, 0, 0.05);
+  border-color: rgba(0, 0, 0, 0.34);
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-expand {
+  border-color: rgba(255, 255, 255, 0.24);
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-expand:hover {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.38);
+}
+
+.vc-twikoo-theme .twikoo .tk-pagination {
+  margin-top: 22px !important;
+  padding-top: 14px !important;
+  border-top: 0.5px solid rgba(0, 0, 0, 0.08);
+  gap: 10px;
+  font-size: 12px;
+  color: #6e6e73;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-pagination {
+  border-top-color: rgba(255, 255, 255, 0.09);
+  color: #98989d;
+}
+
+.vc-twikoo-theme .twikoo .tk-pagination-pagers {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.vc-twikoo-theme .twikoo .tk-pagination-pager {
+  width: 32px !important;
+  height: 32px !important;
+  border-radius: 10px !important;
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  color: #6e6e73 !important;
+  transition: background-color 140ms ease, color 140ms ease !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-pagination-pager:hover {
+  background: rgba(0, 0, 0, 0.06) !important;
+  color: #1d1d1f !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-pagination-pager {
+  color: #98989d !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-pagination-pager:hover {
+  background: rgba(255, 255, 255, 0.1) !important;
+  color: #f5f5f7 !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-pagination-pager.__active,
+.vc-twikoo-theme .twikoo .tk-pagination-pager.__current {
+  background: #1d1d1f !important;
+  color: #ffffff !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-pagination-pager.__active,
+html.dark .vc-twikoo-theme .twikoo .tk-pagination-pager.__current {
+  background: #f5f5f7 !important;
+  color: #1d1d1f !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-pagination-size,
+.vc-twikoo-theme .twikoo .tk-pagination-goto {
+  width: 52px !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-pagination .tk-input:not(.tk-textarea) .tk-input__inner {
+  height: 32px !important;
+  min-height: 32px !important;
+  line-height: 32px !important;
+  border-radius: 10px !important;
+  padding: 0 6px !important;
+  text-align: center !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-tag-green {
+  background: rgba(0, 0, 0, 0.08);
+  border-color: transparent;
+  color: #1d1d1f;
+  border-radius: 6px;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-tag-green {
+  background: rgba(255, 255, 255, 0.14);
+  color: #f5f5f7;
+}
+
+.vc-twikoo-theme .twikoo .tk-tag-blue {
+  background: rgba(0, 0, 0, 0.07);
+  border-color: transparent;
+  color: #3a3a3c;
+  border-radius: 6px;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-tag-blue {
+  background: rgba(255, 255, 255, 0.12);
+  color: #d1d1d6;
+}
+
+.vc-twikoo-theme .twikoo .tk-tag-yellow {
+  border-radius: 6px;
+}
+
+.vc-twikoo-theme .twikoo .tk-comments-title {
+  border-bottom: 1px solid rgba(0, 0, 0, 0.07);
+  padding-bottom: 12px;
+  margin-bottom: 4px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-comments-title {
+  border-bottom-color: rgba(255, 255, 255, 0.08);
+}
+
+/* Normal Vertical Comment Feed (no waterfall columns) */
+.vc-twikoo-theme .twikoo .tk-comments-container {
+  position: relative;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 12px;
+  min-height: 300px;
+}
+
+@media (min-width: 1024px) {
+  .vc-twikoo-theme .twikoo .tk-comments-container {
+    min-height: clamp(440px, 62vh, 720px);
+  }
+}
+
+.vc-twikoo-theme .twikoo .tk-loading-mask {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background: transparent !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  z-index: 20 !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-comments-container > .tk-loading-mask {
+  padding-top: 44px;
+}
+
+.vc-twikoo-theme .twikoo .tk-loading-spinner {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 48px !important;
+  height: 48px !important;
+  border-radius: 16px !important;
+  backdrop-filter: blur(40px) saturate(220%) !important;
+  -webkit-backdrop-filter: blur(40px) saturate(220%) !important;
+  background: rgba(255, 255, 255, 0.62) !important;
+  border: 0.5px solid rgba(0, 0, 0, 0.14) !important;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.45),
+    0 8px 28px rgba(0, 0, 0, 0.08) !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-loading-spinner {
+  background: rgba(34, 34, 38, 0.68) !important;
+  border: 0.5px solid rgba(255, 255, 255, 0.18) !important;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.12),
+    0 10px 32px rgba(0, 0, 0, 0.36) !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-loading-spinner .circular {
+  width: 24px !important;
+  height: 24px !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-loading-spinner .path {
+  fill: none !important;
+  stroke: #1d1d1f !important;
+  stroke-width: 2.6px !important;
+  stroke-linecap: round !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-loading-spinner .path {
+  stroke: #f5f5f7 !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-comments-container > .tk-comment {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0 !important;
+  padding: 16px 18px !important;
+  border-radius: 16px;
+  border: 0.5px solid rgba(0, 0, 0, 0.06);
+  background: rgba(0, 0, 0, 0.03);
+  transition: border-color 160ms ease, background-color 160ms ease;
+}
+
+.vc-twikoo-theme .twikoo .tk-comments-container > .tk-comment:hover {
+  border-color: rgba(0, 0, 0, 0.11);
+  background: rgba(0, 0, 0, 0.045);
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-comments-container > .tk-comment {
+  border-color: rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-comments-container > .tk-comment:hover {
+  border-color: rgba(255, 255, 255, 0.15);
+  background: rgba(255, 255, 255, 0.065);
+}
+
+.vc-twikoo-theme .twikoo .tk-comments-container > .tk-comment > .tk-avatar {
+  width: 2.25rem;
+  height: 2.25rem;
+  margin-right: 0.75rem;
+}
+
+.vc-twikoo-theme .twikoo .tk-comments-container > .tk-comment > .tk-avatar .tk-avatar-img {
+  height: 2.25rem;
+  line-height: 2.25rem;
+}
+
+.vc-twikoo-theme .twikoo .tk-replies {
+  margin-top: 10px;
+}
+
+.vc-twikoo-theme .twikoo .tk-replies .tk-comment {
+  padding-top: 12px;
+  margin-top: 10px;
+  border-top: 1px solid rgba(0, 0, 0, 0.06);
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-replies .tk-comment {
+  border-top-color: rgba(255, 255, 255, 0.07);
+}
+
+.vc-twikoo-theme .twikoo .tk-comments-no {
+  color: #6e6e73;
+  font-size: 13px;
+  padding: 40px 0;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-comments-no {
+  color: #98989d;
+}
+
+.vc-twikoo-theme .twikoo .tk-avatar {
+  border-radius: 10px !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-preview-container {
+  border-radius: 12px;
+  border: 0.5px solid transparent;
+  background: rgba(0, 0, 0, 0.04);
+  padding: 12px 14px;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-preview-container {
+  border-color: transparent;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.vc-twikoo-theme .twikoo .tk-footer {
+  display: none !important;
+}
+
+/* Twikoo Admin Overlay — Unified Apple Liquid Glass Theme (Light & Dark) */
+.vc-twikoo-theme .twikoo .tk-admin {
+  border-radius: 24px !important;
+  height: 100% !important;
+  backdrop-filter: blur(60px) saturate(220%) !important;
+  -webkit-backdrop-filter: blur(60px) saturate(220%) !important;
+  background: rgba(248, 248, 250, 0.8) !important;
+  border: 0.5px solid rgba(0, 0, 0, 0.16) !important;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.5), 0 16px 48px rgba(0, 0, 0, 0.14) !important;
+  color: #1d1d1f !important;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.vc-twikoo-theme .twikoo .tk-admin::-webkit-scrollbar {
+  display: none !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-admin {
+  background: rgba(30, 30, 34, 0.8) !important;
+  border: 0.5px solid rgba(255, 255, 255, 0.18) !important;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12), 0 20px 56px rgba(0, 0, 0, 0.48) !important;
+  color: #f5f5f7 !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-admin .tk-admin-close {
+  position: absolute !important;
+  top: 20px !important;
+  right: 24px !important;
+  left: auto !important;
+  z-index: 15 !important;
+  width: 32px !important;
+  height: 32px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border-radius: 9999px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  border: 0.5px solid rgba(0, 0, 0, 0.22) !important;
+  background: transparent !important;
+  color: #1d1d1f !important;
+  transition: background-color 140ms ease, border-color 140ms ease !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-admin .tk-admin-close:hover {
+  background: rgba(0, 0, 0, 0.05) !important;
+  border-color: rgba(0, 0, 0, 0.34) !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-admin .tk-admin-close svg {
+  width: 14px !important;
+  height: 14px !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-admin-close {
+  border-color: rgba(255, 255, 255, 0.24) !important;
+  background: transparent !important;
+  color: #f5f5f7 !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-admin-close:hover {
+  background: rgba(255, 255, 255, 0.08) !important;
+  border-color: rgba(255, 255, 255, 0.38) !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-admin .tk-admin-security-alert .tk-admin-close {
+  position: absolute !important;
+  margin: 0 !important;
+  top: 8px !important;
+  right: 8px !important;
+  width: 26px !important;
+  height: 26px !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-admin .tk-login,
+.vc-twikoo-theme .twikoo .tk-admin .tk-regist {
+  padding: 2rem 2rem 2.5rem !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-admin .tk-login-title {
+  margin-top: 3rem !important;
+  margin-bottom: 1.5rem !important;
+  font-family: var(--font-display);
+  font-size: 1.25rem !important;
+  color: #1d1d1f !important;
+  font-weight: 700 !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-login-title {
+  color: #f5f5f7 !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-admin .tk-login form,
+.vc-twikoo-theme .twikoo .tk-admin .tk-regist form {
+  max-width: 440px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.vc-twikoo-theme .twikoo .tk-admin .tk-login-msg {
+  color: #6e6e73 !important;
+  font-size: 12px !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-admin .tk-login-msg a {
+  color: #1d1d1f !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-login-msg {
+  color: #98989d !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-login-msg a {
+  color: #f5f5f7 !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-admin .tk-panel {
+  color: inherit !important;
+  padding: 1.25rem 1.75rem 2rem !important;
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.vc-twikoo-theme .twikoo .tk-admin .tk-panel-title {
+  font-family: var(--font-display);
+  font-size: 1.25rem !important;
+  font-weight: 700 !important;
+  color: #1d1d1f !important;
+  margin-bottom: 14px;
+  min-height: 32px;
+  padding-right: 44px !important;
+  align-items: center !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-panel-title {
+  color: #f5f5f7 !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-admin .tk-panel-logout {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  color: #1d1d1f !important;
+  text-decoration: none !important;
+  padding: 0 14px;
+  border-radius: 9999px;
+  border: 0.5px solid rgba(0, 0, 0, 0.22);
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.vc-twikoo-theme .twikoo .tk-admin .tk-panel-logout:hover {
+  background: rgba(0, 0, 0, 0.05);
+  border-color: rgba(0, 0, 0, 0.34);
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-panel-logout {
+  color: #f5f5f7 !important;
+  border-color: rgba(255, 255, 255, 0.24);
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-panel-logout:hover {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.38);
+}
+
+.vc-twikoo-theme .twikoo .tk-admin .tk-tabs {
+  border-bottom: 0.5px solid rgba(0, 0, 0, 0.08) !important;
+  gap: 6px;
+  margin-bottom: 18px !important;
+  padding-bottom: 10px;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-tabs {
+  border-bottom-color: rgba(255, 255, 255, 0.1) !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-admin .tk-tab {
+  margin: 0 !important;
+  padding: 6px 14px !important;
+  border-radius: 9999px !important;
+  border-bottom: none !important;
+  font-size: 12px !important;
+  font-weight: 500 !important;
+  line-height: 1.4 !important;
+  color: #6e6e73 !important;
+  transition: background-color 140ms ease, color 140ms ease !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-admin .tk-tab:hover {
+  background: rgba(0, 0, 0, 0.05) !important;
+  color: #1d1d1f !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-admin .tk-tab.__active {
+  background: #1d1d1f !important;
+  color: #ffffff !important;
+  font-weight: 600 !important;
+  border-bottom: none !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-tab {
+  color: #98989d !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-tab:hover {
+  background: rgba(255, 255, 255, 0.08) !important;
+  color: #f5f5f7 !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-tab.__active {
+  background: #f5f5f7 !important;
+  color: #1d1d1f !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-admin .tk-admin-warn {
+  border-radius: 14px !important;
+  border: 0.5px solid rgba(217, 119, 6, 0.28) !important;
+  border-left: 3px solid rgba(217, 119, 6, 0.72) !important;
+  background: rgba(245, 158, 11, 0.1) !important;
+  color: #92400e !important;
+  padding: 12px 16px !important;
+  font-size: 12px !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-admin-warn {
+  background: rgba(245, 158, 11, 0.14) !important;
+  color: #fcd34d !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-admin .tk-admin-security-alert-url {
+  background: rgba(0, 0, 0, 0.06) !important;
+  border-radius: 8px !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-admin-security-alert-url {
+  background: rgba(255, 255, 255, 0.08) !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-admin .tk-admin-comment-filter {
+  gap: 8px;
+}
+
+.vc-twikoo-theme .twikoo .tk-admin .tk-admin-comment-filter .tk-button {
+  height: 36px !important;
+  border-radius: 12px !important;
+  padding: 0 18px !important;
+}
+
+/* Native Hidden Select + Enhanced Apple Liquid Glass Dropdown for Twikoo Admin */
+.vc-twikoo-theme .twikoo select.vc-tk-native-select-hidden {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  overflow: hidden !important;
+}
+
+.vc-twikoo-theme .twikoo .vc-tk-select {
+  position: relative;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.vc-twikoo-theme .twikoo .vc-tk-select--filter {
+  min-width: 112px;
+}
+
+.vc-twikoo-theme .twikoo .vc-tk-select--full {
+  display: block;
+  width: 100%;
+}
+
+.vc-twikoo-theme .twikoo .vc-tk-select-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 12px;
+  border: 0.5px solid transparent;
+  background: rgba(0, 0, 0, 0.05);
+  color: #1d1d1f;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 160ms ease, background-color 160ms ease;
+}
+
+.vc-twikoo-theme .twikoo .vc-tk-select-trigger:hover {
+  background: rgba(0, 0, 0, 0.075);
+}
+
+.vc-twikoo-theme .twikoo .vc-tk-select[data-open="true"] .vc-tk-select-trigger {
+  border-color: rgba(0, 0, 0, 0.18);
+  background: rgba(0, 0, 0, 0.085);
+}
+
+html.dark .vc-twikoo-theme .twikoo .vc-tk-select-trigger {
+  background: rgba(255, 255, 255, 0.08);
+  color: #f5f5f7;
+}
+
+html.dark .vc-twikoo-theme .twikoo .vc-tk-select-trigger:hover {
+  background: rgba(255, 255, 255, 0.11);
+}
+
+html.dark .vc-twikoo-theme .twikoo .vc-tk-select[data-open="true"] .vc-tk-select-trigger {
+  border-color: rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.13);
+}
+
+.vc-twikoo-theme .twikoo .vc-tk-select-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vc-twikoo-theme .twikoo .vc-tk-select-chevron {
+  width: 14px !important;
+  height: 14px !important;
+  flex-shrink: 0;
+  fill: none !important;
+  color: #6e6e73;
+  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1), color 160ms ease;
+}
+
+.vc-twikoo-theme .twikoo .vc-tk-select[data-open="true"] .vc-tk-select-chevron {
+  transform: rotate(180deg);
+  color: #1d1d1f;
+}
+
+html.dark .vc-twikoo-theme .twikoo .vc-tk-select-chevron {
+  color: #98989d;
+}
+
+html.dark .vc-twikoo-theme .twikoo .vc-tk-select[data-open="true"] .vc-tk-select-chevron {
+  color: #f5f5f7;
+}
+
+.vc-twikoo-theme .twikoo .vc-tk-select-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: max(100%, 140px);
+  z-index: 80;
+  border-radius: 16px;
+  padding: 6px;
+  backdrop-filter: blur(60px) saturate(220%) !important;
+  -webkit-backdrop-filter: blur(60px) saturate(220%) !important;
+  background: rgba(255, 255, 255, 0.56) !important;
+  border: 0.5px solid rgba(0, 0, 0, 0.2) !important;
+  box-shadow: inset 0 0 0 1px #fff3, 0 8px 40px var(--am-dialog-shadow) !important;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(-6px) scale(0.95);
+  transform-origin: top center;
+  transition:
+    opacity 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    visibility 0s linear 160ms;
+}
+
+.vc-twikoo-theme .twikoo .vc-tk-select[data-placement="top"] .vc-tk-select-menu {
+  top: auto;
+  bottom: calc(100% + 6px);
+  transform: translateY(6px) scale(0.95);
+  transform-origin: bottom center;
+}
+
+.vc-twikoo-theme .twikoo .vc-tk-select[data-open="true"] .vc-tk-select-menu {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translateY(0) scale(1);
+  transition:
+    opacity 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    visibility 0s linear 0s;
+}
+
+html.dark .vc-twikoo-theme .twikoo .vc-tk-select-menu {
+  background: rgba(34, 34, 38, 0.62) !important;
+  border: 0.5px solid rgba(255, 255, 255, 0.2) !important;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14), 0 8px 40px var(--am-dialog-shadow) !important;
+}
+
+.vc-twikoo-theme .twikoo .vc-tk-select-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 240px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.vc-twikoo-theme .twikoo .vc-tk-select-list::-webkit-scrollbar {
+  display: none;
+}
+
+.vc-twikoo-theme .twikoo .vc-tk-select-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: #1d1d1f;
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.vc-twikoo-theme .twikoo .vc-tk-select-option:hover {
+  background: rgba(0, 0, 0, 0.06);
+}
+
+.vc-twikoo-theme .twikoo .vc-tk-select-option[data-selected="true"] {
+  background: rgba(0, 0, 0, 0.075);
+  font-weight: 600;
+}
+
+html.dark .vc-twikoo-theme .twikoo .vc-tk-select-option {
+  color: #f5f5f7;
+}
+
+html.dark .vc-twikoo-theme .twikoo .vc-tk-select-option:hover {
+  background: rgba(255, 255, 255, 0.11);
+}
+
+html.dark .vc-twikoo-theme .twikoo .vc-tk-select-option[data-selected="true"] {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.vc-twikoo-theme .twikoo .vc-tk-select-check {
+  width: 13px !important;
+  height: 13px !important;
+  flex-shrink: 0;
+  fill: none !important;
+  opacity: 0;
+  color: #1d1d1f;
+}
+
+.vc-twikoo-theme .twikoo .vc-tk-select-option[data-selected="true"] .vc-tk-select-check {
+  opacity: 1;
+}
+
+html.dark .vc-twikoo-theme .twikoo .vc-tk-select-check {
+  color: #f5f5f7;
+}
+
+.vc-twikoo-theme .twikoo .tk-admin .tk-admin-comment-list {
+  gap: 10px;
+}
+
+.vc-twikoo-theme .twikoo .tk-admin .tk-admin-comment-item {
+  border-radius: 16px !important;
+  border: 0.5px solid rgba(0, 0, 0, 0.07) !important;
+  background: rgba(0, 0, 0, 0.03) !important;
+  padding: 14px 16px !important;
+  margin-bottom: 0 !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-admin-comment-item {
+  border-color: rgba(255, 255, 255, 0.09) !important;
+  background: rgba(255, 255, 255, 0.04) !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-admin .tk-admin-actions {
+  gap: 4px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+
+.vc-twikoo-theme .twikoo .tk-admin .tk-admin-config-groups {
+  padding-right: 0 !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-admin .tk-admin-config-group-title,
+.vc-twikoo-theme .twikoo .tk-admin .tk-admin-import-label {
+  font-family: var(--font-display);
+  font-size: 15px !important;
+  font-weight: 700 !important;
+  color: #1d1d1f !important;
+  padding-bottom: 8px;
+  border-bottom: 0.5px solid rgba(0, 0, 0, 0.08);
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-admin-config-group-title,
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-admin-import-label {
+  color: #f5f5f7 !important;
+  border-bottom-color: rgba(255, 255, 255, 0.09);
+}
+
+.vc-twikoo-theme .twikoo .tk-admin .tk-admin-config-item {
+  grid-template-columns: 185px minmax(0, 1fr) !important;
+  align-items: start !important;
+  gap: 14px !important;
+  margin-top: 14px !important;
+  padding-left: 16px !important;
+}
+
+@media (max-width: 640px) {
+  .vc-twikoo-theme .twikoo .tk-admin .tk-admin-config-item {
+    grid-template-columns: 1fr !important;
+    gap: 6px !important;
+    padding-left: 8px !important;
+  }
+}
+
+.vc-twikoo-theme .twikoo .tk-admin .tk-admin-config-title {
+  text-align: left !important;
+  margin-right: 0 !important;
+  padding-top: 9px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #3a3a3c;
+}
+
+@media (max-width: 640px) {
+  .vc-twikoo-theme .twikoo .tk-admin .tk-admin-config-title {
+    padding-top: 0;
+  }
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-admin-config-title {
+  color: #d1d1d6;
+}
+
+.vc-twikoo-theme .twikoo .tk-admin .tk-admin-config-desc {
+  color: #6e6e73;
+  font-size: 11.5px;
+  line-height: 1.5;
+  margin-top: 6px !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-admin-config-desc {
+  color: #98989d;
+}
+
+.vc-twikoo-theme .twikoo .tk-admin .tk-admin-config-actions,
+.vc-twikoo-theme .twikoo .tk-admin .tk-admin-import-actions {
+  gap: 8px;
+  margin-top: 20px !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-admin .tk-login .tk-input--group,
+.vc-twikoo-theme .twikoo .tk-admin .tk-login .el-input-group,
+.vc-twikoo-theme .twikoo .tk-admin .tk-regist .tk-input--group,
+.vc-twikoo-theme .twikoo .tk-admin .tk-regist .el-input-group {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: stretch !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  height: 40px !important;
+  min-height: 40px !important;
+  max-height: 40px !important;
+  box-sizing: border-box !important;
+  border: none !important;
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.14) !important;
+  border-radius: 12px !important;
+  overflow: hidden !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-admin .tk-login .tk-input--group:focus-within,
+.vc-twikoo-theme .twikoo .tk-admin .tk-login .el-input-group:focus-within,
+.vc-twikoo-theme .twikoo .tk-admin .tk-regist .tk-input--group:focus-within,
+.vc-twikoo-theme .twikoo .tk-admin .tk-regist .el-input-group:focus-within {
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.28) !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-login .tk-input--group,
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-login .el-input-group,
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-regist .tk-input--group,
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-regist .el-input-group {
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.16) !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-login .tk-input--group:focus-within,
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-login .el-input-group:focus-within,
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-regist .tk-input--group:focus-within,
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-regist .el-input-group:focus-within {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.32) !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-admin .tk-login .tk-input:not(.tk-textarea) .tk-input__inner,
+.vc-twikoo-theme .twikoo .tk-admin .tk-login .el-input__inner,
+.vc-twikoo-theme .twikoo .tk-admin .tk-regist .tk-input:not(.tk-textarea) .tk-input__inner,
+.vc-twikoo-theme .twikoo .tk-admin .tk-regist .el-input__inner {
+  flex: 1 1 0% !important;
+  min-width: 0 !important;
+  height: 40px !important;
+  min-height: 40px !important;
+  line-height: 40px !important;
+  padding: 0 14px !important;
+  margin: 0 !important;
+  border: none !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-sizing: border-box !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-admin .tk-login .tk-input-group__prepend,
+.vc-twikoo-theme .twikoo .tk-admin .tk-login .el-input-group__prepend,
+.vc-twikoo-theme .twikoo .tk-admin .tk-regist .tk-input-group__prepend,
+.vc-twikoo-theme .twikoo .tk-admin .tk-regist .el-input-group__prepend {
+  flex: 0 0 auto !important;
+  align-self: stretch !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  height: 40px !important;
+  min-height: 40px !important;
+  line-height: 40px !important;
+  padding: 0 14px !important;
+  margin: 0 !important;
+  border: none !important;
+  border-right: 0.5px solid rgba(0, 0, 0, 0.08) !important;
+  border-radius: 0 !important;
+  box-sizing: border-box !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-login .tk-input-group__prepend,
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-login .el-input-group__prepend,
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-regist .tk-input-group__prepend,
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-regist .el-input-group__prepend {
+  border-right-color: rgba(255, 255, 255, 0.1) !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-admin .tk-login .tk-input-group__append,
+.vc-twikoo-theme .twikoo .tk-admin .tk-login .el-input-group__append,
+.vc-twikoo-theme .twikoo .tk-admin .tk-regist .tk-input-group__append,
+.vc-twikoo-theme .twikoo .tk-admin .tk-regist .el-input-group__append {
+  flex: 0 0 auto !important;
+  align-self: stretch !important;
+  display: flex !important;
+  align-items: stretch !important;
+  height: 40px !important;
+  min-height: 40px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: none !important;
+  border-left: none !important;
+  background: transparent !important;
+  border-radius: 0 !important;
+  box-sizing: border-box !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-admin .tk-login .tk-input-group__append .tk-button,
+.vc-twikoo-theme .twikoo .tk-admin .tk-login .el-input-group__append .el-button,
+.vc-twikoo-theme .twikoo .tk-admin .tk-login .tk-input-group__append .el-button,
+.vc-twikoo-theme .twikoo .tk-admin .tk-regist .tk-input-group__append .tk-button,
+.vc-twikoo-theme .twikoo .tk-admin .tk-regist .el-input-group__append .el-button,
+.vc-twikoo-theme .twikoo .tk-admin .tk-regist .tk-input-group__append .el-button {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  min-width: 84px !important;
+  height: 40px !important;
+  min-height: 40px !important;
+  line-height: 40px !important;
+  margin: 0 !important;
+  padding: 0 22px !important;
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  box-sizing: border-box !important;
+  font-size: 13px !important;
+  font-weight: 600 !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-admin .tk-regist-button,
+.vc-twikoo-theme .twikoo .tk-admin .tk-login .tk-button,
+.vc-twikoo-theme .twikoo .tk-admin .tk-regist .tk-button {
+  min-width: 112px;
+  height: 40px !important;
+  border-radius: 12px !important;
+  background: #1d1d1f !important;
+  border-color: #1d1d1f !important;
+  color: #ffffff !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-admin .tk-regist-button:hover:not(:disabled):not(.is-disabled),
+.vc-twikoo-theme .twikoo .tk-admin .tk-login .tk-button:hover:not(:disabled):not(.is-disabled),
+.vc-twikoo-theme .twikoo .tk-admin .tk-regist .tk-button:hover:not(:disabled):not(.is-disabled) {
+  background: #000000 !important;
+  border-color: #000000 !important;
+  color: #ffffff !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-admin .tk-regist-button:disabled,
+.vc-twikoo-theme .twikoo .tk-admin .tk-regist-button.is-disabled,
+.vc-twikoo-theme .twikoo .tk-admin .tk-login .tk-button:disabled,
+.vc-twikoo-theme .twikoo .tk-admin .tk-regist .tk-button:disabled {
+  opacity: 0.38 !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-regist-button,
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-login .tk-button,
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-regist .tk-button {
+  background: #f5f5f7 !important;
+  border-color: #f5f5f7 !important;
+  color: #1d1d1f !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-regist-button:hover:not(:disabled):not(.is-disabled),
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-login .tk-button:hover:not(:disabled):not(.is-disabled),
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-regist .tk-button:hover:not(:disabled):not(.is-disabled) {
+  background: #ffffff !important;
+  border-color: #ffffff !important;
+  color: #1d1d1f !important;
+}
+
+.vc-twikoo-theme.vc-hide-meta .twikoo .tk-meta-input {
+  display: none !important;
+}
+
+.vc-twikoo-theme.vc-hide-meta .twikoo .tk-comments > .tk-submit > .tk-row > .tk-avatar {
+  display: none !important;
+}
+
+.vc-twikoo-theme.vc-hide-meta .twikoo .tk-comments > .tk-submit .tk-row.actions,
+.vc-twikoo-theme.vc-hide-meta .twikoo .tk-comments > .tk-submit .tk-preview-container {
+  margin-left: 0 !important;
+}
+

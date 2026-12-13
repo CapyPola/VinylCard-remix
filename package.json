@@ -27,6 +27,7 @@
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
     "three": "^0.187.0",
+    "twikoo": "2.0.20",
     "vite": "^8.4.2"
   },
   "devDependencies": {

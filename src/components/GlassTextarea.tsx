@@ -80,7 +80,7 @@ export const GlassTextarea: React.FC<GlassTextareaProps> = ({
         value={value}
         defaultValue={defaultValue}
         style={customHeight !== null ? { height: `${customHeight}px` } : undefined}
-        className={`block resize-none ${
+        className={`am-glass-input block resize-none ${
           customHeight !== null ? "overflow-y-auto" : "overflow-hidden"
         } ${className}`}
         {...props}

@@ -7,6 +7,7 @@ import {
   type VinylCardData,
 } from "../types/card";
 import { LIBERTE_COMMUNITY_CARD } from "./libertePreset";
+import type { UserTitleTier } from "../types/user";
 import jazzMidnightCover from "../assets/images/jazz_midnight_cover_1796977632482.jpg";
 import ambientHorizonCover from "../assets/images/ambient_horizon_cover_1796977629524.jpg";
 import indieAnalogCover from "../assets/images/indie_analog_cover_1796977631776.jpg";
@@ -14,13 +15,31 @@ import chamberMinimalCover from "../assets/images/chamber_minimal_cover_17969776
 import soulGrooveCover from "../assets/images/soul_groove_cover_1796977629603.jpg";
 
 /**
+ * 社区卡片审核状态：approved=已通过上线，pending=重复编号待管理员审核，rejected=被驳回
+ */
+export type UploadReviewStatus = "approved" | "pending" | "rejected";
+
+/**
  * 社区卡片数据结构（预留后续数据库字段，可直接对接后端接口返回结构）
  */
 export interface CommunityCardEntry {
   id: string;
+  authorId?: string;
   authorName: string;
+  authorTitleTier?: UserTitleTier;
+  sourceCardId?: string;
   publishedAt: number;
+  reviewStatus?: UploadReviewStatus;
+  reviewedAt?: number;
+  reviewedBy?: string;
+  reviewNote?: string;
+  duplicateOfEntryId?: string;
+  duplicateCatalogNumber?: string;
   card: VinylCardData;
+}
+
+export function normalizeCatalogNumber(raw: string | undefined): string {
+  return (raw ?? "").trim().replace(/[\s\-_]+/g, "").toUpperCase();
 }
 
 export const COMMUNITY_SAMPLE_CARDS: CommunityCardEntry[] = [

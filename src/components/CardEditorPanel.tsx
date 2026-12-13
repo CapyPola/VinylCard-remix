@@ -1,10 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ChevronDown, Loader2, Pipette, Plus, RotateCcw, Search, Trash2, X } from "lucide-react";
+import { ChevronDown, Disc, Disc3, Loader2, Pipette, Plus, RotateCcw, Search, Trash2, X } from "lucide-react";
 import {
   A4_MAX_HEIGHT_MM,
   CD_CUSTOM_SIZE_BOUNDS,
   CD_PRINT_SIZE_OPTIONS,
+  CD_RECORD_GRADE_OPTIONS,
   CD_SPINE_PRESETS,
   cdModuleHasContent,
   clampCustomCardDimensions,
@@ -12,6 +13,7 @@ import {
   formatCoverArtCreditParts,
   getEffectiveCardDimensions,
   LP_CUSTOM_SIZE_BOUNDS,
+  LP_RECORD_GRADE_OPTIONS,
   LP_SPINE_PRESETS,
   lpModuleHasContent,
   MAX_CARD_TOTAL_HEIGHT_MM,
@@ -23,7 +25,11 @@ import {
   resolveCdSpineThicknessMm,
   resolveCoverRadiusPct,
   resolveCoverShadowStrength,
+  resolveEffectiveAwards,
+  resolveEffectiveCharacteristics,
   resolveLpSpineThicknessMm,
+  resolveLpTrackColumns,
+  resolveLpTrackDisplayMode,
   resolveMoreAlbumsRadiusPct,
   resolveShowSpineText,
   resolveSpineDisplayMode,
@@ -31,6 +37,7 @@ import {
   CARD_TEXT_MODULE_LABELS,
   type CardTextModuleId,
   type CdPrintSize,
+  type LpTrackDisplayMode,
   type PaperStock,
   type PrintSize,
   type SpineDisplayMode,
@@ -44,13 +51,24 @@ import { GlassTextarea } from "./GlassTextarea";
 import { MoreAlbumsFluidGrid } from "./MoreAlbumsFluidGrid";
 import { FluidSegmentedControl } from "./FluidSegmentedControl";
 import { FluidModuleOrderList } from "./FluidModuleOrderList";
-import { GlassSwitch, GlassSwitchKnobTrack } from "./GlassSwitch";
+import { GlassSwitchKnobTrack } from "./GlassSwitch";
+import { CommunityFieldSelector } from "./CommunityFieldSelector";
+import { CoverUploadPanel } from "./CoverUploadPanel";
+import { PurchaseDateField } from "./PurchaseDateField";
+import type { CommunityCardEntry } from "../data/communityCards";
+import type { CommunitySupplementEntry, UserProfile } from "../types/user";
 
 interface CardEditorPanelProps {
   card: VinylCardData;
+  studioFormat: "lp" | "cd";
+  onFormatChange: (nextFormat: "lp" | "cd") => void;
   onChange: (updater: (prev: VinylCardData) => VinylCardData) => void;
   onResolveUrl: (url: string) => Promise<void>;
   onResolveTracksOnly?: (url: string) => Promise<number>;
+  communitySourceEntry?: CommunityCardEntry | null;
+  communitySupplements?: CommunitySupplementEntry[];
+  currentUser?: UserProfile | null;
+  onOpenCommunityDetail?: (entryId: string) => void;
 }
 
 function rgbToHex(r: number, g: number, b: number): string {
@@ -161,7 +179,7 @@ const MmNumberInput: React.FC<{
             e.currentTarget.blur();
           }
         }}
-        className="am-glass-input w-14 rounded-lg px-2 py-0.5 text-right font-mono text-xs font-semibold tabular-nums"
+        className="am-glass-input h-9 w-16 rounded-xl px-2 text-right font-mono text-xs font-semibold tabular-nums"
       />
       <span className="font-mono text-[11px] text-[#6E6E73] dark:text-[#98989D]">
         mm
@@ -172,9 +190,15 @@ const MmNumberInput: React.FC<{
 
 export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
   card,
+  studioFormat,
+  onFormatChange,
   onChange,
   onResolveUrl,
   onResolveTracksOnly,
+  communitySourceEntry = null,
+  communitySupplements = [],
+  currentUser = null,
+  onOpenCommunityDetail,
 }) => {
   const [linkUrl, setLinkUrl] = useState("");
   const [resolving, setResolving] = useState(false);
@@ -712,22 +736,22 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
           </span>
         </div>
 
-        <form onSubmit={handleParseSubmit} className="flex flex-col gap-2 sm:flex-row">
-          <div className="relative flex-1">
-            <Search className="pointer-events-none absolute top-1/2 left-3.5 h-3.5 w-3.5 -translate-y-1/2 text-[#6E6E73] dark:text-[#98989D]" />
+        <form onSubmit={handleParseSubmit} className="am-glass-input-group w-full">
+          <div className="relative flex min-w-0 flex-1 items-center">
+            <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[#6E6E73] dark:text-[#98989D]" />
             <input
               type="text"
               value={linkUrl}
               onChange={(e) => setLinkUrl(e.target.value)}
               placeholder="粘贴专辑或播放列表链接（Apple Music / Spotify / Deezer 等）"
-              className="am-glass-input w-full rounded-xl py-2 pr-8 pl-9 text-sm placeholder:text-[#86868B] dark:placeholder:text-[#636366]"
+              className="h-full w-full min-w-0 border-0 bg-transparent pr-8 pl-8.5 text-xs text-[#1D1D1F] outline-none placeholder:text-[#86868B] dark:text-[#F5F5F7] dark:placeholder:text-[#636366]"
             />
             {linkUrl && (
               <button
                 type="button"
                 aria-label="清空链接"
                 onClick={() => setLinkUrl("")}
-                className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded-full p-0.5 text-[#86868B] hover:bg-black/5 hover:text-[#1D1D1F] dark:text-[#98989D] dark:hover:bg-white/10 dark:hover:text-white"
+                className="absolute top-1/2 right-2 -translate-y-1/2 rounded-full p-0.5 text-[#86868B] hover:bg-black/5 hover:text-[#1D1D1F] dark:text-[#98989D] dark:hover:bg-white/10 dark:hover:text-white"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -736,7 +760,7 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
           <button
             type="submit"
             disabled={resolving || !linkUrl.trim()}
-            className="am-glass-btn-contrast inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-45 whitespace-nowrap"
+            className="am-glass-input-group-btn shrink-0 gap-1.5 px-3.5 text-xs font-semibold disabled:opacity-45 whitespace-nowrap"
           >
             {resolving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
             <span>{resolving ? "解析中..." : "解析并填入"}</span>
@@ -748,6 +772,29 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
             {linkError}
           </div>
         )}
+
+        <div data-tour="format-switch" className="w-full pt-1">
+          <FluidSegmentedControl
+            ariaLabel="卡片制式切换"
+            shape="rounded"
+            layout="equal"
+            size="md"
+            value={studioFormat}
+            onChange={(nextFmt) => onFormatChange(nextFmt)}
+            options={[
+              {
+                value: "lp",
+                label: "LP",
+                icon: <Disc3 className="h-3.5 w-3.5 shrink-0" />,
+              },
+              {
+                value: "cd",
+                label: "CD",
+                icon: <Disc className="h-3.5 w-3.5 shrink-0" />,
+              },
+            ]}
+          />
+        </div>
       </div>
 
       {/* 1. Main Visual & Title */}
@@ -765,7 +812,7 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
                 value={card.genre}
                 onChange={(e) => setField("genre", e.target.value)}
                 placeholder="Jazz / Bop"
-                className="am-glass-input w-full rounded-xl px-3.5 py-2 text-sm"
+                className="am-glass-input h-9 w-full rounded-xl px-3.5 text-sm"
               />
             </label>
             <label className="block">
@@ -777,7 +824,7 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
                 value={card.title}
                 onChange={(e) => setField("title", e.target.value)}
                 placeholder="Blowin' the Blues Away"
-                className="am-glass-input w-full rounded-xl px-3.5 py-2 text-sm"
+                className="am-glass-input h-9 w-full rounded-xl px-3.5 text-sm"
               />
             </label>
           </div>
@@ -785,83 +832,96 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
         </CollapsibleSection>
       </div>
 
-      {/* Module Order & Visibility + Main Cover Toggle & Radius (LP & CD) */}
+      {/* Standalone Album Cover Settings Module (Visibility + Upload + Corner Radius) */}
+      <div className="border-t border-black/[0.06] dark:border-white/[0.08]">
+        {renderSectionHeader(
+          isCd ? "cdCover" : "lpCover",
+          isCd ? "CD 专辑封面" : "LP 专辑封面",
+          isCd ? "CD 专用" : "LP 专用"
+        )}
+        <CollapsibleSection isOpen={!collapsed[isCd ? "cdCover" : "lpCover"]}>
+        <div className="space-y-3.5">
+          <div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={showMainCover}
+              onClick={() =>
+                setField(isCd ? "showCdCover" : "showLpCover", !showMainCover)
+              }
+              className="flex w-full cursor-pointer items-center justify-between gap-3 py-1 text-left text-xs text-[#3A3A3C] dark:text-[#D1D1D6]"
+            >
+              <span>是否显示专辑封面（关闭后封面隐藏，下方文字组件将自动上移以容纳更多内容）</span>
+              <GlassSwitchKnobTrack checked={showMainCover} />
+            </button>
+          </div>
+
+          <div>
+            <CoverUploadPanel
+              compact
+              currentCoverUrl={card.coverUrl}
+              onSelectCover={(url) => setField("coverUrl", url)}
+            />
+          </div>
+
+          <div className="border-t border-black/[0.06] pt-3.5 dark:border-white/[0.08]">
+            <div className="mb-1.5 flex items-center justify-between">
+              <span className="text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
+                封面圆角大小
+              </span>
+              <span className="font-mono text-xs text-[#6E6E73] tabular-nums dark:text-[#98989D]">
+                {coverRadiusPct === 0
+                  ? "直角 (0%)"
+                  : coverRadiusPct === 50
+                    ? "圆形 (50%)"
+                    : `${coverRadiusPct}%`}
+              </span>
+            </div>
+            <div className="flex items-center py-0.5">
+              <input
+                type="range"
+                aria-label="封面圆角大小"
+                min={0}
+                max={50}
+                step={1}
+                value={coverRadiusPct}
+                onChange={(e) => setField("coverRadius", Number(e.target.value))}
+                style={{ "--range-pct": `${(coverRadiusPct / 50) * 100}%` } as React.CSSProperties}
+                className="w-full cursor-pointer"
+              />
+            </div>
+          </div>
+        </div>
+        </CollapsibleSection>
+      </div>
+
+      {/* Text Module Order & Visibility (LP & CD) */}
       <div className="border-t border-black/[0.06] dark:border-white/[0.08]">
         {renderSectionHeader(
           isCd ? "cdDisplay" : "lpDisplay",
-          isCd ? "CD 封面与文字模块排序" : "封面与文字模块排序",
-          isCd ? "CD 专用" : undefined
+          isCd ? "CD 文字模块排序" : "LP 文字模块排序",
+          isCd ? "CD 专用" : "LP 专用"
         )}
         <CollapsibleSection isOpen={!collapsed[isCd ? "cdDisplay" : "lpDisplay"]}>
-        <div className="space-y-3">
-          <div className="space-y-3">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <div className="text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
-                  是否显示专辑封面
-                </div>
-                <div className="text-[11px] text-[#6E6E73] dark:text-[#98989D]">
-                  关闭后封面隐藏，下方文字组件将自动上移以容纳更多内容
-                </div>
-              </div>
-              <GlassSwitch
-                checked={showMainCover}
-                ariaLabel="是否显示专辑封面"
-                onChange={(next) =>
-                  setField(isCd ? "showCdCover" : "showLpCover", next)
-                }
-              />
-            </div>
-
-            <div>
-              <div className="mb-1.5 flex items-center justify-between">
-                <span className="text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
-                  封面圆角大小
-                </span>
-                <span className="font-mono text-xs text-[#6E6E73] tabular-nums dark:text-[#98989D]">
-                  {coverRadiusPct === 0
-                    ? "直角 (0%)"
-                    : coverRadiusPct === 50
-                      ? "圆形 (50%)"
-                      : `${coverRadiusPct}%`}
-                </span>
-              </div>
-              <div className="flex items-center py-0.5">
-                <input
-                  type="range"
-                  aria-label="封面圆角大小"
-                  min={0}
-                  max={50}
-                  step={1}
-                  value={coverRadiusPct}
-                  onChange={(e) => setField("coverRadius", Number(e.target.value))}
-                  style={{ "--range-pct": `${(coverRadiusPct / 50) * 100}%` } as React.CSSProperties}
-                  className="w-full cursor-pointer"
-                />
-              </div>
-            </div>
+        <div>
+          <div className="mb-2 text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
+            文字模块显示顺序（直接上下拖拽行进行排序）
           </div>
-
-          <div className="pt-1">
-            <div className="mb-2 text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
-              文字模块显示顺序（直接上下拖拽行进行排序）
-            </div>
-            <FluidModuleOrderList
-              items={activeModules.map((modId) => {
-                const hasContent = checkModuleHasContent(modId);
-                return {
-                  id: modId,
-                  label: CARD_TEXT_MODULE_LABELS[modId] ?? modId,
-                  hasContent,
-                  isVisible: hasContent && !hiddenActiveModules.includes(modId),
-                };
-              })}
-              onReorder={(next) =>
-                setField(isCd ? "cdModuleOrder" : "lpModuleOrder", next)
-              }
-              onToggleVisibility={toggleModuleVisibility}
-            />
-          </div>
+          <FluidModuleOrderList
+            items={activeModules.map((modId) => {
+              const hasContent = checkModuleHasContent(modId);
+              return {
+                id: modId,
+                label: CARD_TEXT_MODULE_LABELS[modId] ?? modId,
+                hasContent,
+                isVisible: hasContent && !hiddenActiveModules.includes(modId),
+              };
+            })}
+            onReorder={(next) =>
+              setField(isCd ? "cdModuleOrder" : "lpModuleOrder", next)
+            }
+            onToggleVisibility={toggleModuleVisibility}
+          />
         </div>
         </CollapsibleSection>
       </div>
@@ -883,39 +943,41 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
             onRemove={removeMoreAlbum}
           />
 
-          <div className="flex items-center gap-2 pt-1">
-            <input
-              type="text"
-              placeholder="粘贴图片链接或 Apple Music / Spotify 专辑链接自动提取封面"
-              className="am-glass-input min-w-0 flex-1 rounded-xl px-3 py-1.5 text-xs"
-              onKeyDown={async (e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  const inputEl = e.currentTarget;
-                  const val = inputEl.value.trim();
+          <div className="pt-1">
+            <div className="am-glass-input-group w-full">
+              <input
+                type="text"
+                placeholder="粘贴图片链接或 Apple Music / Spotify 专辑链接自动提取封面"
+                className="h-full min-w-0 flex-1 border-0 bg-transparent px-3 text-xs text-[#1D1D1F] outline-none placeholder:text-[#86868B] dark:text-[#F5F5F7] dark:placeholder:text-[#636366]"
+                onKeyDown={async (e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    const inputEl = e.currentTarget;
+                    const val = inputEl.value.trim();
+                    const nextIdx = findNextEmptyMoreAlbumSlot();
+                    if (!val || nextIdx === -1) return;
+                    inputEl.value = "";
+                    await handleResolveAlbumUrlToSlot(val, nextIdx);
+                  }
+                }}
+              />
+              <button
+                type="button"
+                disabled={resolvingAlbumUrl || filledMoreAlbumsCount >= 8}
+                onClick={async (e) => {
+                  const input = e.currentTarget.previousElementSibling as HTMLInputElement;
+                  const val = input?.value.trim() ?? "";
                   const nextIdx = findNextEmptyMoreAlbumSlot();
-                  if (!val || nextIdx === -1) return;
-                  inputEl.value = "";
-                  await handleResolveAlbumUrlToSlot(val, nextIdx);
-                }
-              }}
-            />
-            <button
-              type="button"
-              disabled={resolvingAlbumUrl || filledMoreAlbumsCount >= 8}
-              onClick={async (e) => {
-                const input = e.currentTarget.previousElementSibling as HTMLInputElement;
-                const val = input?.value.trim() ?? "";
-                const nextIdx = findNextEmptyMoreAlbumSlot();
-                if (val && nextIdx !== -1) {
-                  input.value = "";
-                  await handleResolveAlbumUrlToSlot(val, nextIdx);
-                }
-              }}
-              className="am-glass-btn shrink-0 rounded-xl px-3 py-1.5 text-xs font-medium disabled:opacity-45"
-            >
-              {resolvingAlbumUrl ? "解析中..." : "解析添加"}
-            </button>
+                  if (val && nextIdx !== -1) {
+                    input.value = "";
+                    await handleResolveAlbumUrlToSlot(val, nextIdx);
+                  }
+                }}
+                className="am-glass-input-group-btn shrink-0 px-3.5 text-xs font-semibold disabled:opacity-45 whitespace-nowrap"
+              >
+                {resolvingAlbumUrl ? "解析中..." : "解析添加"}
+              </button>
+            </div>
           </div>
 
           <div className="pt-1">
@@ -949,7 +1011,7 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
                   onClick={() =>
                     setField("moreAlbumsRadius", DEFAULT_MORE_ALBUMS_RADIUS_PCT)
                   }
-                  className="am-glass-btn shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-medium text-[#6E6E73] hover:text-[#1D1D1F] dark:text-[#98989D] dark:hover:text-white whitespace-nowrap"
+                  className="am-glass-btn inline-flex h-9 shrink-0 items-center justify-center rounded-full px-3 text-xs font-medium text-[#6E6E73] hover:text-[#1D1D1F] dark:text-[#98989D] dark:hover:text-white whitespace-nowrap"
                 >
                   默认
                 </button>
@@ -988,7 +1050,7 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
                 value={card.originalLabel}
                 onChange={(e) => setField("originalLabel", e.target.value)}
                 placeholder="Blue Note"
-                className="am-glass-input w-full rounded-xl px-3 py-1.5 text-sm"
+                className="am-glass-input h-9 w-full rounded-xl px-3 text-sm"
               />
             </label>
             <label className="block">
@@ -1000,7 +1062,7 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
                 value={card.originalYear}
                 onChange={(e) => setField("originalYear", e.target.value)}
                 placeholder="1959"
-                className="am-glass-input w-full rounded-xl px-3 py-1.5 text-sm tabular-nums"
+                className="am-glass-input h-9 w-full rounded-xl px-3 text-sm tabular-nums"
               />
             </label>
             <label className="block">
@@ -1012,7 +1074,7 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
                 value={card.originalRegion ?? ""}
                 onChange={(e) => setField("originalRegion", e.target.value)}
                 placeholder="JP"
-                className="am-glass-input w-full rounded-xl px-3 py-1.5 text-sm"
+                className="am-glass-input h-9 w-full rounded-xl px-3 text-sm"
               />
             </label>
           </div>
@@ -1027,7 +1089,7 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
                 value={card.reissueLabel}
                 onChange={(e) => setField("reissueLabel", e.target.value)}
                 placeholder="King Records"
-                className="am-glass-input w-full rounded-xl px-3 py-1.5 text-sm"
+                className="am-glass-input h-9 w-full rounded-xl px-3 text-sm"
               />
             </label>
             <label className="block">
@@ -1039,7 +1101,7 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
                 value={card.reissueYear}
                 onChange={(e) => setField("reissueYear", e.target.value)}
                 placeholder="1978"
-                className="am-glass-input w-full rounded-xl px-3 py-1.5 text-sm tabular-nums"
+                className="am-glass-input h-9 w-full rounded-xl px-3 text-sm tabular-nums"
               />
             </label>
             <label className="block">
@@ -1051,7 +1113,7 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
                 value={card.reissueRegion}
                 onChange={(e) => setField("reissueRegion", e.target.value)}
                 placeholder="US"
-                className="am-glass-input w-full rounded-xl px-3 py-1.5 text-sm"
+                className="am-glass-input h-9 w-full rounded-xl px-3 text-sm"
               />
             </label>
           </div>
@@ -1065,19 +1127,19 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
               value={card.catalogNumber}
               onChange={(e) => setField("catalogNumber", e.target.value)}
               placeholder="BST 4015"
-              className="am-glass-input w-full rounded-xl px-3.5 py-2 text-sm font-mono"
+              className="am-glass-input h-9 w-full rounded-xl px-3.5 text-sm font-mono"
             />
           </label>
         </div>
         </CollapsibleSection>
       </div>
 
-      {/* 3. Purchase Log */}
+      {/* 3. Purchase Log & Condition */}
       <div className="border-t border-black/[0.06] dark:border-white/[0.08]">
-        {renderSectionHeader("purchase", "购入信息")}
+        {renderSectionHeader("purchase", "购入信息与唱片成色")}
         <CollapsibleSection isOpen={!collapsed["purchase"]}>
         <div className="space-y-3">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label className="block">
               <span className="mb-1 block text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
                 购买渠道
@@ -1087,21 +1149,13 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
                 value={card.purchaseChannel}
                 onChange={(e) => setField("purchaseChannel", e.target.value)}
                 placeholder="Discogs / 实体唱片店"
-                className="am-glass-input w-full rounded-xl px-3 py-1.5 text-sm"
+                className="am-glass-input h-9 w-full rounded-xl px-3 text-sm"
               />
             </label>
-            <label className="block">
-              <span className="mb-1 block text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
-                购买时间
-              </span>
-              <input
-                type="text"
-                value={card.purchaseDate}
-                onChange={(e) => setField("purchaseDate", e.target.value)}
-                placeholder="2026/03/15"
-                className="am-glass-input w-full rounded-xl px-3 py-1.5 text-sm tabular-nums"
-              />
-            </label>
+            <PurchaseDateField
+              value={card.purchaseDate}
+              onChange={(next) => setField("purchaseDate", next)}
+            />
             <label className="block">
               <span className="mb-1 block text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
                 购入金额
@@ -1111,9 +1165,28 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
                 value={card.purchasePrice}
                 onChange={(e) => setField("purchasePrice", e.target.value)}
                 placeholder="¥ 285"
-                className="am-glass-input w-full rounded-xl px-3 py-1.5 text-sm tabular-nums"
+                className="am-glass-input h-9 w-full rounded-xl px-3 text-sm tabular-nums"
               />
             </label>
+            <div>
+              <span className="mb-1 block text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
+                唱片成色（显示于背面）
+              </span>
+              <AppleGlassSelect<string>
+                ariaLabel="选择唱片成色评级"
+                value={(card.recordGrade ?? "").trim() || "__none__"}
+                onChange={(val) =>
+                  setField("recordGrade", val === "__none__" ? "" : val)
+                }
+                options={[
+                  {
+                    value: "__none__",
+                    label: "不显示（未评级）",
+                  },
+                  ...(isCd ? CD_RECORD_GRADE_OPTIONS : LP_RECORD_GRADE_OPTIONS),
+                ]}
+              />
+            </div>
           </div>
         </div>
         </CollapsibleSection>
@@ -1123,88 +1196,104 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
       <div className="border-t border-black/[0.06] dark:border-white/[0.08]">
         {renderSectionHeader("texts", "导语与版本信息")}
         <CollapsibleSection isOpen={!collapsed["texts"]}>
-        <div className="space-y-3">
-          <label className="block">
-            <span className="mb-1 block text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
-              加粗导语（一句话定调）
-            </span>
-            <GlassTextarea
-              rows={2}
-              value={card.tagline}
-              onChange={(e) => setField("tagline", e.target.value)}
-              placeholder="华丽流畅的硬波普爵士杰作， Horace Silver 的标志性钢琴律动。"
-              className="am-glass-input w-full rounded-xl px-3.5 py-2 text-sm"
-            />
-          </label>
+        <div className="space-y-4">
+          <div className="space-y-2">
+            {communitySourceEntry && (
+              <CommunityFieldSelector
+                sourceEntry={communitySourceEntry}
+                category="tagline"
+                categoryLabel="导语摘要"
+                supplements={communitySupplements}
+                currentText={card.tagline}
+                onChangeText={(nextText) => setField("tagline", nextText)}
+                currentUser={currentUser}
+                onOpenCommunityDetail={onOpenCommunityDetail}
+              />
+            )}
+            <label className="block">
+              <span className="mb-1 block text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
+                {communitySourceEntry
+                  ? "加粗导语（勾选上方社区词条自动填入，可直接编辑与调整顺序）"
+                  : "加粗导语（一句话定调）"}
+              </span>
+              <GlassTextarea
+                rows={2}
+                value={card.tagline}
+                onChange={(e) => setField("tagline", e.target.value)}
+                placeholder="华丽流畅的硬波普爵士杰作，Horace Silver 的标志性钢琴律动。"
+                className="am-glass-input w-full rounded-xl px-3.5 py-2 text-sm"
+              />
+            </label>
+          </div>
 
-          <label className="block">
-            <span className="mb-1 block text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
-              版本信息（压片工艺、母带重刻或装帧说明）
-            </span>
-            <GlassTextarea
-              rows={3}
-              value={card.editionInfo}
-              onChange={(e) => setField("editionInfo", e.target.value)}
-              placeholder="1959年首版发行，RVG刻片，深groove，哑光硬纸套装帧。"
-              className="am-glass-input w-full rounded-xl px-3.5 py-2 text-sm"
-            />
-          </label>
+          <div className="space-y-2">
+            {communitySourceEntry && (
+              <CommunityFieldSelector
+                sourceEntry={communitySourceEntry}
+                category="editionInfo"
+                categoryLabel="版本说明"
+                supplements={communitySupplements}
+                currentText={card.editionInfo}
+                onChangeText={(nextText) => setField("editionInfo", nextText)}
+                currentUser={currentUser}
+                onOpenCommunityDetail={onOpenCommunityDetail}
+              />
+            )}
+            <label className="block">
+              <span className="mb-1 block text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
+                {communitySourceEntry
+                  ? "版本信息（勾选上方社区词条自动填入，可直接编辑与调整段落顺序）"
+                  : "版本信息（压片工艺、母带重刻或装帧说明）"}
+              </span>
+              <GlassTextarea
+                rows={3}
+                value={card.editionInfo}
+                onChange={(e) => setField("editionInfo", e.target.value)}
+                placeholder="1959年首版发行，RVG刻片，深groove，哑光硬纸套装帧。"
+                className="am-glass-input w-full rounded-xl px-3.5 py-2 text-sm"
+              />
+            </label>
+          </div>
         </div>
         </CollapsibleSection>
       </div>
 
       {/* 5. Awards & Reviews */}
       <div className="border-t border-black/[0.06] dark:border-white/[0.08]">
-        {renderSectionHeader("awards", "奖项 / 评价", `${card.awardsAndReviews.length}`)}
+        {renderSectionHeader(
+          "awards",
+          "奖项 / 评价",
+          `${resolveEffectiveAwards(card).length}`
+        )}
         <CollapsibleSection isOpen={!collapsed["awards"]}>
         <div className="space-y-2.5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs text-[#6E6E73] dark:text-[#98989D]">
-              媒体评分与权威乐评简短引语
-            </span>
-            <button
-              type="button"
-              onClick={() =>
-                setField("awardsAndReviews", [...card.awardsAndReviews, ""])
+          {communitySourceEntry && (
+            <CommunityFieldSelector
+              sourceEntry={communitySourceEntry}
+              category="awards"
+              categoryLabel="奖项 / 评价"
+              supplements={communitySupplements}
+              currentText={card.awardsAndReviews.join("\n")}
+              onChangeText={(nextText) =>
+                setField("awardsAndReviews", nextText ? nextText.split("\n") : [])
               }
-              className="am-glass-btn inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium"
-            >
-              <Plus className="h-3 w-3" />
-              <span>添加评语</span>
-            </button>
-          </div>
+              currentUser={currentUser}
+              onOpenCommunityDetail={onOpenCommunityDetail}
+            />
+          )}
 
-          <div className="space-y-2">
-            {card.awardsAndReviews.map((item, index) => (
-              <div key={index} className="flex items-start gap-2">
-                <GlassTextarea
-                  rows={1}
-                  value={item}
-                  onChange={(e) => {
-                    const next = [...card.awardsAndReviews];
-                    next[index] = e.target.value;
-                    setField("awardsAndReviews", next);
-                  }}
-                  placeholder="例如：AllMusic 五星最高评价 / 企鹅爵士导聆三星"
-                  wrapperClassName="min-w-0 flex-1"
-                  className="am-glass-input w-full rounded-xl px-3.5 py-2 text-xs"
-                />
-                <button
-                  type="button"
-                  aria-label="删除评语"
-                  onClick={() =>
-                    setField(
-                      "awardsAndReviews",
-                      card.awardsAndReviews.filter((_, i) => i !== index)
-                    )
-                  }
-                  className="am-glass-btn flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-[#FF3B30] hover:bg-[#FF3B30]/10"
-                >
-                  <Trash2 className="h-4 w-4" />
-                </button>
-              </div>
-            ))}
-          </div>
+          <label className="block">
+            <span className="mb-1 block text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
+              媒体评分与权威乐评简短引语（回车换行自动识别为一个独立条目，支持自由编辑排序）
+            </span>
+            <GlassTextarea
+              rows={3}
+              value={card.awardsAndReviews.join("\n")}
+              onChange={(e) => setField("awardsAndReviews", e.target.value.split("\n"))}
+              placeholder={"AllMusic 五星最高评价\n企鹅爵士导聆三星（按回车换行自动新增下一条）"}
+              className="am-glass-input w-full rounded-xl px-3.5 py-2 text-xs leading-relaxed"
+            />
+          </label>
         </div>
         </CollapsibleSection>
       </div>
@@ -1214,6 +1303,45 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
         {renderSectionHeader("tracks", "曲目列表", `${card.tracklist.length}`)}
         <CollapsibleSection isOpen={!collapsed["tracks"]}>
         <div className="space-y-3">
+          {!isCd && (
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <div>
+                <span className="mb-1 block text-[11px] font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
+                  LP 曲目排列方式
+                </span>
+                <FluidSegmentedControl<LpTrackDisplayMode>
+                  ariaLabel="LP 曲目排列方式"
+                  shape="rounded"
+                  layout="equal"
+                  size="md"
+                  value={resolveLpTrackDisplayMode(card)}
+                  onChange={(val) => setField("lpTrackDisplayMode", val)}
+                  options={[
+                    { value: "sequential", label: "按专辑顺序" },
+                    { value: "by-side", label: "按 ABCD 面分列" },
+                  ]}
+                />
+              </div>
+              <div>
+                <span className="mb-1 block text-[11px] font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
+                  LP 每行显示数（长歌名自动换行）
+                </span>
+                <FluidSegmentedControl<"1" | "2">
+                  ariaLabel="LP 曲目每行显示数"
+                  shape="rounded"
+                  layout="equal"
+                  size="md"
+                  value={String(resolveLpTrackColumns(card, card.tracklist.length)) as "1" | "2"}
+                  onChange={(val) => setField("lpTrackColumns", val === "1" ? 1 : 2)}
+                  options={[
+                    { value: "1", label: "单行一首" },
+                    { value: "2", label: "一行两首" },
+                  ]}
+                />
+              </div>
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs text-[#6E6E73] dark:text-[#98989D]">
               A/B面或音轨曲目名称（支持一键批量粘贴解析）
@@ -1222,7 +1350,7 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
               <button
                 type="button"
                 onClick={() => setBulkTracksMode((v) => !v)}
-                className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                className={`inline-flex h-9 items-center rounded-full px-3 text-xs font-medium transition-colors whitespace-nowrap ${
                   bulkTracksMode ? "am-glass-btn-contrast" : "am-glass-btn"
                 }`}
               >
@@ -1231,7 +1359,7 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
               <button
                 type="button"
                 onClick={() => setField("tracklist", [...card.tracklist, ""])}
-                className="am-glass-btn inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium"
+                className="am-glass-btn inline-flex h-9 items-center gap-1 rounded-full px-3 text-xs font-medium whitespace-nowrap"
               >
                 <Plus className="h-3 w-3" />
                 <span>添加单曲</span>
@@ -1240,21 +1368,22 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
           </div>
 
           {onResolveTracksOnly && (
-            <div className="flex gap-2">
+            <div className="am-glass-input-group w-full">
               <input
                 type="text"
                 value={trackLinkUrl}
                 onChange={(e) => setTrackLinkUrl(e.target.value)}
                 placeholder="粘贴专辑链接自动提取完整曲目列表"
-                className="am-glass-input min-w-0 flex-1 rounded-xl px-3 py-1.5 text-xs"
+                className="h-full min-w-0 flex-1 border-0 bg-transparent px-3 text-xs text-[#1D1D1F] outline-none placeholder:text-[#86868B] dark:text-[#F5F5F7] dark:placeholder:text-[#636366]"
               />
               <button
                 type="button"
                 disabled={resolvingTracks || !trackLinkUrl.trim()}
                 onClick={() => void handleParseTracksSubmit()}
-                className="am-glass-btn shrink-0 rounded-xl px-3 py-1.5 text-xs font-semibold disabled:opacity-45"
+                className="am-glass-input-group-btn shrink-0 gap-1.5 px-3.5 text-xs font-semibold disabled:opacity-45 whitespace-nowrap"
               >
-                {resolvingTracks ? "提取中..." : "提取曲目"}
+                {resolvingTracks && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                <span>{resolvingTracks ? "提取中..." : "提取曲目"}</span>
               </button>
             </div>
           )}
@@ -1299,7 +1428,7 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
                       setField("tracklist", next);
                     }}
                     placeholder="A1. 曲目名称 (3:45)"
-                    className="am-glass-input min-w-0 flex-1 rounded-xl px-3 py-1.5 text-xs font-mono"
+                    className="am-glass-input h-9 min-w-0 flex-1 rounded-xl px-3 text-xs font-mono"
                   />
                   <button
                     type="button"
@@ -1310,7 +1439,7 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
                         card.tracklist.filter((_, i) => i !== index)
                       )
                     }
-                    className="am-glass-btn flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-[#FF3B30] hover:bg-[#FF3B30]/10"
+                    className="am-glass-btn flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[#FF3B30] hover:bg-[#FF3B30]/10"
                   >
                     <Trash2 className="h-4 w-4" />
                   </button>
@@ -1324,59 +1453,45 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
 
       {/* 7. Musical Characteristics */}
       <div className="border-t border-black/[0.06] dark:border-white/[0.08]">
-        {renderSectionHeader("chars", "音乐特性与背景", `${card.musicalCharacteristics.length}`)}
+        {renderSectionHeader(
+          "chars",
+          "音乐特性与背景",
+          `${resolveEffectiveCharacteristics(card).length}`
+        )}
         <CollapsibleSection isOpen={!collapsed["chars"]}>
         <div className="space-y-2.5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs text-[#6E6E73] dark:text-[#98989D]">
-              专辑创作背景、录音花絮与旋律风格段落
-            </span>
-            <button
-              type="button"
-              onClick={() =>
-                setField("musicalCharacteristics", [
-                  ...card.musicalCharacteristics,
-                  "",
-                ])
+          {communitySourceEntry && (
+            <CommunityFieldSelector
+              sourceEntry={communitySourceEntry}
+              category="characteristics"
+              categoryLabel="音乐特性"
+              supplements={communitySupplements}
+              currentText={card.musicalCharacteristics.join("\n")}
+              onChangeText={(nextText) =>
+                setField(
+                  "musicalCharacteristics",
+                  nextText ? nextText.split("\n") : []
+                )
               }
-              className="am-glass-btn inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium"
-            >
-              <Plus className="h-3 w-3" />
-              <span>添加段落</span>
-            </button>
-          </div>
+              currentUser={currentUser}
+              onOpenCommunityDetail={onOpenCommunityDetail}
+            />
+          )}
 
-          <div className="space-y-2.5">
-            {card.musicalCharacteristics.map((para, index) => (
-              <div key={index} className="flex items-start gap-2">
-                <GlassTextarea
-                  rows={2}
-                  value={para}
-                  onChange={(e) => {
-                    const next = [...card.musicalCharacteristics];
-                    next[index] = e.target.value;
-                    setField("musicalCharacteristics", next);
-                  }}
-                  placeholder="在此输入详细的音乐风格特征与历史评价..."
-                  wrapperClassName="min-w-0 flex-1"
-                  className="am-glass-input w-full rounded-xl px-3.5 py-2 text-xs"
-                />
-                <button
-                  type="button"
-                  aria-label="删除段落"
-                  onClick={() =>
-                    setField(
-                      "musicalCharacteristics",
-                      card.musicalCharacteristics.filter((_, i) => i !== index)
-                    )
-                  }
-                  className="am-glass-btn flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-[#FF3B30] hover:bg-[#FF3B30]/10"
-                >
-                  <Trash2 className="h-4 w-4" />
-                </button>
-              </div>
-            ))}
-          </div>
+          <label className="block">
+            <span className="mb-1 block text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
+              专辑创作背景、录音花絮与旋律风格段落（回车换行自动识别为一个段落，支持自由编辑排序）
+            </span>
+            <GlassTextarea
+              rows={4}
+              value={card.musicalCharacteristics.join("\n")}
+              onChange={(e) =>
+                setField("musicalCharacteristics", e.target.value.split("\n"))
+              }
+              placeholder={"在此输入详细的音乐风格特征与历史评价...\n按回车换行即可自动分出下一个独立段落"}
+              className="am-glass-input w-full rounded-xl px-3.5 py-2 text-xs leading-relaxed"
+            />
+          </label>
         </div>
         </CollapsibleSection>
       </div>
@@ -1396,7 +1511,7 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
                 value={illustrationVal}
                 onChange={(e) => updateCreditPart("illustration", e.target.value)}
                 placeholder="Reid Miles 等"
-                className="am-glass-input w-full rounded-xl px-3 py-1.5 text-xs"
+                className="am-glass-input h-9 w-full rounded-xl px-3 text-xs"
               />
             </label>
             <label className="block">
@@ -1408,7 +1523,7 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
                 value={photographyVal}
                 onChange={(e) => updateCreditPart("photography", e.target.value)}
                 placeholder="Francis Wolff"
-                className="am-glass-input w-full rounded-xl px-3 py-1.5 text-xs"
+                className="am-glass-input h-9 w-full rounded-xl px-3 text-xs"
               />
             </label>
             <label className="block">
@@ -1420,7 +1535,7 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
                 value={designVal}
                 onChange={(e) => updateCreditPart("design", e.target.value)}
                 placeholder="Reid Miles"
-                className="am-glass-input w-full rounded-xl px-3 py-1.5 text-xs"
+                className="am-glass-input h-9 w-full rounded-xl px-3 text-xs"
               />
             </label>
           </div>
@@ -1470,7 +1585,7 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
                   <button
                     type="button"
                     onClick={() => setEyedropperOpen((v) => !v)}
-                    className={`inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                    className={`inline-flex h-9 items-center gap-1 rounded-full px-3 text-xs font-medium transition-colors whitespace-nowrap ${
                       eyedropperOpen
                         ? "am-glass-btn-contrast"
                         : "am-glass-btn"
@@ -1485,7 +1600,7 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
                   <button
                     type="button"
                     onClick={() => setField("customBarColor", "")}
-                    className="am-glass-btn inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-xs font-medium text-[#6E6E73] dark:text-[#98989D] whitespace-nowrap"
+                    className="am-glass-btn inline-flex h-9 items-center gap-1 rounded-full px-3 text-xs font-medium text-[#6E6E73] dark:text-[#98989D] whitespace-nowrap"
                   >
                     <RotateCcw className="h-3 w-3" />
                     <span>恢复自动</span>

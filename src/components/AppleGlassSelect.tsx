@@ -302,24 +302,16 @@ export function AppleGlassSelect<T extends string | number>({
         <Select.Trigger
           type="button"
           aria-label={ariaLabel}
-          style={
-            isTransparentTrigger
-              ? undefined
-              : {
-                  backdropFilter: "blur(32px) saturate(200%)",
-                  WebkitBackdropFilter: "blur(32px) saturate(200%)",
-                }
-          }
           className={`group flex w-full items-center justify-between gap-1.5 overflow-hidden text-left outline-none ${
             isTransparentTrigger
               ? "am-glass-btn data-[state=open]:bg-black/[0.06] dark:data-[state=open]:bg-white/[0.1]"
-              : "am-glass-input data-[state=open]:border-black/35 data-[state=open]:bg-white/85 dark:data-[state=open]:border-white/40 dark:data-[state=open]:bg-white/15"
+              : "am-glass-input data-[state=open]:!border-black/[0.18] data-[state=open]:!bg-black/[0.085] dark:data-[state=open]:!border-white/[0.24] dark:data-[state=open]:!bg-white/[0.13]"
           } ${
             size === "xs"
               ? "h-7 rounded-lg px-2.5 text-[11px] font-medium"
               : size === "sm"
                 ? "h-8 rounded-xl px-3 text-xs font-medium"
-                : "rounded-xl px-3.5 py-2 text-sm font-medium"
+                : "h-9 rounded-xl px-3.5 text-sm font-medium"
           }`}
         >
           <div className="min-w-0 flex-1 truncate">
@@ -372,7 +364,7 @@ export function AppleGlassSelect<T extends string | number>({
                   style={{
                     transformOrigin:
                       menuPlacement === "top" ? "bottom center" : "top center",
-                    minWidth: "max(var(--radix-select-trigger-width), 210px)",
+                    minWidth: "max(var(--radix-select-trigger-width), 148px)",
                     maxWidth: "calc(100vw - 16px)",
                     pointerEvents: open ? "auto" : "none",
                     backdropFilter: "blur(60px) saturate(220%)",
@@ -388,7 +380,9 @@ export function AppleGlassSelect<T extends string | number>({
                             key={String(opt.value)}
                             value={String(opt.value)}
                             {...registerItem(idx)}
-                            className="relative z-10 flex w-full cursor-pointer select-none items-center justify-between gap-2.5 rounded-[10px] px-3 py-2.5 text-left outline-none transition-colors data-[state=checked]:bg-black/[0.06] dark:data-[state=checked]:bg-white/[0.11]"
+                            className={`relative z-10 flex w-full cursor-pointer select-none items-center justify-between gap-2.5 rounded-[10px] px-3 text-left outline-none transition-colors data-[state=checked]:bg-black/[0.06] dark:data-[state=checked]:bg-white/[0.11] ${
+                              opt.description ? "py-2.5" : "min-h-[36px] py-2"
+                            }`}
                           >
                             <div className="flex min-w-0 items-center gap-2.5">
                               {opt.swatchHex && (

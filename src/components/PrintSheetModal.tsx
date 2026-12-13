@@ -287,11 +287,10 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
     <AnimatePresence>
       {open && (
         <motion.div
-          key="print-sheet-backdrop"
-          initial={{ opacity: 0 }}
+          key="print-sheet-overlay"
+          initial={false}
           animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
+          exit={{ opacity: 1, transition: { duration: 0.24 } }}
           onClick={(e) => {
             if (e.target === e.currentTarget) onClose();
           }}
@@ -315,15 +314,50 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
             setDragOverSlotUid(null);
             setIsDraggingOutsidePaper(false);
           }}
-          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4 backdrop-blur-[12px] dark:bg-black/55"
+          className="no-print fixed inset-0 z-50 flex items-center justify-center p-4"
         >
           <motion.div
+            key="print-sheet-backdrop"
+            aria-hidden="true"
+            initial={
+              {
+                "--print-blur": "0px",
+                backgroundColor: "rgba(0, 0, 0, 0)",
+              } as Record<string, string>
+            }
+            animate={
+              {
+                "--print-blur": "14px",
+                backgroundColor: "rgba(0, 0, 0, 0.34)",
+              } as Record<string, string>
+            }
+            exit={
+              {
+                "--print-blur": "0px",
+                backgroundColor: "rgba(0, 0, 0, 0)",
+              } as Record<string, string>
+            }
+            transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+            style={{
+              backdropFilter: "blur(var(--print-blur)) saturate(140%)",
+              WebkitBackdropFilter: "blur(var(--print-blur)) saturate(140%)",
+              willChange: "backdrop-filter, background-color",
+            }}
+            className="pointer-events-none absolute inset-0 -z-10"
+          />
+          <motion.div
             key="print-sheet-dialog"
-            initial={{ opacity: 0, scale: 0.98, y: 8 }}
+            initial={{ opacity: 0, scale: 0.96, y: 14 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.98, y: 6 }}
-            transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-            className="am-glass-modal flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-[26px]"
+            exit={{
+              opacity: 0,
+              scale: 0.97,
+              y: 10,
+              transition: { duration: 0.18, ease: [0.32, 0, 0.67, 0] },
+            }}
+            transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+            style={{ willChange: "opacity, transform" }}
+            className="am-glass-modal relative z-10 flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-[26px]"
           >
             {/* Header */}
             <div className="flex items-center justify-between border-b border-black/[0.07] bg-white/40 px-6 py-4 backdrop-blur-[12px] dark:border-white/[0.08] dark:bg-white/[0.03]">
@@ -366,9 +400,9 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
                     </span>
                     <FluidSegmentedControl<SheetOrientation>
                       ariaLabel="排版方向"
-                      shape="pill"
+                      shape="rounded"
                       layout="auto"
-                      size="xs"
+                      size="sm"
                       value={orientation}
                       onChange={(nextOri) => handleSwitchOrientation(nextOri)}
                       options={[
@@ -382,18 +416,18 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
                     <button
                       type="button"
                       onClick={handleResetToCurrentCard}
-                      className="am-glass-btn inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-medium"
+                      className="am-glass-btn inline-flex h-8 items-center gap-1.5 rounded-xl px-3 text-xs font-medium whitespace-nowrap"
                     >
-                      <RotateCcw className="h-3 w-3 text-[#6E6E73] dark:text-[#98989D]" />
+                      <RotateCcw className="h-3.5 w-3.5 text-[#6E6E73] dark:text-[#98989D]" />
                       <span>仅排当前卡</span>
                     </button>
                     {sheetItems.length > 0 && (
                       <button
                         type="button"
                         onClick={() => onSheetItemsChange([])}
-                        className="am-glass-btn inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-medium text-[#6E6E73] hover:text-[#1D1D1F] dark:text-[#98989D] dark:hover:text-white"
+                        className="am-glass-btn inline-flex h-8 items-center gap-1.5 rounded-xl px-3 text-xs font-medium text-[#6E6E73] hover:text-[#1D1D1F] dark:text-[#98989D] dark:hover:text-white whitespace-nowrap"
                       >
-                        <Trash2 className="h-3 w-3" />
+                        <Trash2 className="h-3.5 w-3.5" />
                         <span>清空纸面</span>
                       </button>
                     )}
@@ -766,9 +800,9 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
                   <span className="whitespace-nowrap font-medium">图片边框</span>
                   <FluidSegmentedControl<"a4" | "borderless">
                     ariaLabel="图片边框"
-                    shape="pill"
+                    shape="rounded"
                     layout="auto"
-                    size="xs"
+                    size="sm"
                     value={pngWithA4Border ? "a4" : "borderless"}
                     onChange={(mode) => onPngWithA4BorderChange(mode === "a4")}
                     options={[
