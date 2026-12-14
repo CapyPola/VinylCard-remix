@@ -20,6 +20,7 @@ import {
 import {
   validateEmailFormat,
   validateNicknameFormat,
+  validatePasswordFormat,
   validateUsernameFormat,
 } from "../utils/userSession";
 import { FluidSegmentedControl } from "./FluidSegmentedControl";
@@ -144,7 +145,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         });
         return false;
       }
-      setEmailCheck({ status: "ok", message: "邮箱格式正确且未被注册" });
+      setEmailCheck({ status: "ok", message: "邮箱格式正确" });
       return true;
     } catch {
       setEmailCheck({ status: "idle" });
@@ -205,8 +206,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       setAuthError(eErr);
       return;
     }
-    if (regPassword.length < 6) {
-      setAuthError("密码长度至少需要 6 位");
+    const pErr = validatePasswordFormat(regPassword);
+    if (pErr) {
+      setAuthError(pErr);
       return;
     }
     if (regPassword !== regConfirmPassword) {
@@ -318,9 +320,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     >
                       {authMode === "login" ? "登录 VinylCard 账号" : "注册新账号"}
                     </h2>
-                    <p className="truncate text-[11px] text-[#6E6E73] dark:text-[#98989D]">
-                      数据实时同步至服务端 SQLite 数据库
-                    </p>
                   </div>
                 </div>
                 <button
@@ -460,7 +459,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                         />
                         {renderCheckHint(
                           usernameCheck,
-                          "仅限 6-12 位小写字母和数字，唯一不可重复"
+                          "仅限 6-12 位小写字母和数字"
                         )}
                       </div>
 
@@ -491,7 +490,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                         />
                         {renderCheckHint(
                           nicknameCheck,
-                          "社区署名将公开显示昵称，唯一不可重复"
+                          "社区署名将公开显示昵称"
                         )}
                       </div>
                     </div>
@@ -518,7 +517,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                             void verifyEmailAvailability(regEmail);
                           }
                         }}
-                        placeholder="name@qq.com / gmail.com"
+                        placeholder="请输入真实的邮箱"
                         className="am-glass-input w-full rounded-xl px-3.5 py-2.5 text-sm placeholder:text-[#86868B] dark:placeholder:text-[#636366]"
                       />
                       {renderCheckHint(
@@ -541,9 +540,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                             type={showRegPw ? "text" : "password"}
                             required
                             autoComplete="new-password"
+                            maxLength={16}
                             value={regPassword}
                             onChange={(e) => setRegPassword(e.target.value)}
-                            placeholder="至少 6 位字符"
+                            placeholder="8-16 位字母和数字"
                             className="am-glass-input w-full rounded-xl py-2.5 pr-10 pl-3.5 text-sm placeholder:text-[#86868B] dark:placeholder:text-[#636366]"
                           />
                           <button
@@ -573,12 +573,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                           type={showRegPw ? "text" : "password"}
                           required
                           autoComplete="new-password"
+                          maxLength={16}
                           value={regConfirmPassword}
                           onChange={(e) => setRegConfirmPassword(e.target.value)}
                           placeholder="再次输入密码"
                           className="am-glass-input w-full rounded-xl px-3.5 py-2.5 text-sm placeholder:text-[#86868B] dark:placeholder:text-[#636366]"
                         />
                       </div>
+                      <p className="col-span-full -mt-1.5 text-[11px] text-[#86868B] dark:text-[#8E8E93]">
+                        8-16 位，须含字母与数字，可添加常用标点符号
+                      </p>
                     </div>
 
                     <div className="pt-1">

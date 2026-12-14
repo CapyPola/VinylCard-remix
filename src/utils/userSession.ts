@@ -40,6 +40,20 @@ export function validateEmailFormat(raw: string): string | null {
   return null;
 }
 
+export const STRICT_PASSWORD_REGEX =
+  /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d!@#$%^&*()_+\-=[\]{};':",.<>/?\\|`~]{8,16}$/;
+
+export function validatePasswordFormat(raw: string): string | null {
+  if (!raw) return "请输入密码";
+  if (raw.length < 8 || raw.length > 16) {
+    return "密码长度需为 8-16 位";
+  }
+  if (!STRICT_PASSWORD_REGEX.test(raw)) {
+    return "密码需为 8-16 位，必须包含字母和数字，可包含常用标点符号";
+  }
+  return null;
+}
+
 let cachedPublicAuthorsById: Record<string, UserProfile> = {};
 
 export function setPublicAuthorsCache(

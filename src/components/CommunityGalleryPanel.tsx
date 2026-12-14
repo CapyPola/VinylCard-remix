@@ -1566,7 +1566,7 @@ export const CommunityGalleryPanel: React.FC<CommunityGalleryPanelProps> = ({
                     <p className="mt-2 text-xs leading-relaxed text-[#3A3A3C] dark:text-[#D1D1D6]">
                       {resolvedAuthorView.accountProfile?.bio?.trim()
                         ? resolvedAuthorView.accountProfile.bio
-                        : "这位唱片档案创作者暂未填写个人简介。"}
+                        : "这个人很神秘，什么都没有留下"}
                     </p>
                   </div>
                 </div>

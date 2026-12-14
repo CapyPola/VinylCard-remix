@@ -52,6 +52,7 @@ import {
 import {
   validateEmailFormat,
   validateNicknameFormat,
+  validatePasswordFormat,
 } from "../utils/userSession";
 import { AppleGlassSelect } from "./AppleGlassSelect";
 import { AvatarCropModal } from "./AvatarCropModal";
@@ -534,8 +535,9 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
   const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setPwError(null);
-    if (newPw.length < 6) {
-      setPwError("新密码长度至少需要 6 位");
+    const pwErr = validatePasswordFormat(newPw);
+    if (pwErr) {
+      setPwError(pwErr);
       return;
     }
     if (newPw !== confirmNewPw) {
@@ -573,11 +575,8 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                 style={{ fontFamily: "var(--font-display)" }}
                 className="text-2xl font-bold tracking-tight text-[#1D1D1F] dark:text-[#F5F5F7]"
               >
-                我的用户中心
+                用户中心
               </h1>
-              <p className="mt-1 text-xs text-[#6E6E73] dark:text-[#98989D]">
-                管理个人资料、方形头像、创作偏好与本机档案（当前为本地用户系统框架，已预留服务端数据库接口）
-              </p>
             </div>
             <button
               type="button"
@@ -613,11 +612,11 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                       <span aria-hidden="true">·</span>
                       <span>最近登录 {formatDateLabel(user.lastLoginAt)}</span>
                     </div>
-                    {user.bio && (
-                      <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-[#3A3A3C] dark:text-[#D1D1D6]">
-                        {user.bio}
-                      </p>
-                    )}
+                    <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-[#3A3A3C] dark:text-[#D1D1D6]">
+                      {user.bio?.trim()
+                        ? user.bio
+                        : "这个人很神秘，什么都没有留下"}
+                    </p>
                   </div>
                 </div>
 
@@ -1669,7 +1668,7 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                       htmlFor="profile-nickname"
                       className="mb-1.5 block text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]"
                     >
-                      用户昵称 *（唯一，公开显示）
+                      用户昵称 *
                     </label>
                     <input
                       id="profile-nickname"
@@ -1688,7 +1687,7 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                       htmlFor="profile-email"
                       className="mb-1.5 block text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]"
                     >
-                      绑定邮箱 *（唯一）
+                      绑定邮箱 *
                     </label>
                     <input
                       id="profile-email"
@@ -1921,9 +1920,10 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                       <input
                         id="sec-new-pw"
                         type="password"
+                        maxLength={16}
                         value={newPw}
                         onChange={(e) => setNewPw(e.target.value)}
-                        placeholder="至少 6 位字符"
+                        placeholder="8-16 位字母和数字（可含常用标点）"
                         className="am-glass-input w-full rounded-xl px-3.5 py-2 text-sm"
                       />
                     </div>
@@ -1937,6 +1937,7 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                       <input
                         id="sec-confirm-pw"
                         type="password"
+                        maxLength={16}
                         value={confirmNewPw}
                         onChange={(e) => setConfirmNewPw(e.target.value)}
                         placeholder="再次输入新密码"

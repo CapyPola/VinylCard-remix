@@ -29,8 +29,21 @@ const ALLOWED_IMAGE_MIME_EXT: Record<string, string> = {
 };
 
 const STRICT_USERNAME_REGEX = /^[a-z0-9]{6,12}$/;
+const STRICT_PASSWORD_REGEX =
+  /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d!@#$%^&*()_+\-=[\]{};':",.<>/?\\|`~]{8,16}$/;
 const STRICT_EMAIL_REGEX =
   /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*\.[a-zA-Z]{2,}$/;
+
+function validatePasswordFormat(password: string): string | null {
+  if (!password) return "请输入密码";
+  if (password.length < 8 || password.length > 16) {
+    return "密码长度需为 8-16 位";
+  }
+  if (!STRICT_PASSWORD_REGEX.test(password)) {
+    return "密码需为 8-16 位，必须包含字母和数字，可包含常用标点符号";
+  }
+  return null;
+}
 
 function validateEmailFormat(email: string): boolean {
   if (!email || email.length > 120) return false;
@@ -804,8 +817,9 @@ export function registerDatabaseApi(app: Express): void {
       });
       return;
     }
-    if (password.length < 6) {
-      res.status(400).json({ field: "password", error: "密码长度至少需要 6 位" });
+    const passwordError = validatePasswordFormat(password);
+    if (passwordError) {
+      res.status(400).json({ field: "password", error: passwordError });
       return;
     }
 
@@ -1091,8 +1105,9 @@ export function registerDatabaseApi(app: Express): void {
     const userId = req.authUser!.id;
     const currentPassword = String(req.body?.currentPassword || "");
     const newPassword = String(req.body?.newPassword || "");
-    if (newPassword.length < 6) {
-      res.status(400).json({ error: "新密码长度至少需要 6 位" });
+    const newPasswordError = validatePasswordFormat(newPassword);
+    if (newPasswordError) {
+      res.status(400).json({ error: newPasswordError });
       return;
     }
     const db = getDb();
