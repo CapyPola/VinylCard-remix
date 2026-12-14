@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   Download,
@@ -10,7 +10,12 @@ import {
   X,
 } from "lucide-react";
 import { type VinylCardData } from "../types/card";
-import { resolveDisplayCoverUrl, VinylCard } from "./VinylCard";
+import {
+  DEFAULT_COVER_PLACEHOLDER_URL,
+  handleCoverImageError,
+  resolveDisplayCoverUrl,
+  VinylCard,
+} from "./VinylCard";
 import { AppleGlassSelect, type AppleGlassSelectOption } from "./AppleGlassSelect";
 import {
   packCardsOnSheet,
@@ -81,6 +86,28 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
   const [dragOverSheet, setDragOverSheet] = useState(false);
   const [dragOverSlotUid, setDragOverSlotUid] = useState<string | null>(null);
   const [isDraggingOutsidePaper, setIsDraggingOutsidePaper] = useState(false);
+  const sheetViewportRef = useRef<HTMLDivElement | null>(null);
+  const [sheetViewportWidth, setSheetViewportWidth] = useState<number>(0);
+
+  useEffect(() => {
+    if (!open) return;
+    const el = sheetViewportRef.current;
+    if (!el) return;
+    const updateWidth = () => {
+      const next = el.getBoundingClientRect().width;
+      if (next > 0) setSheetViewportWidth(next);
+    };
+    updateWidth();
+    const rafId = window.requestAnimationFrame(updateWidth);
+    const ro = new ResizeObserver(updateWidth);
+    ro.observe(el);
+    window.addEventListener("resize", updateWidth);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      ro.disconnect();
+      window.removeEventListener("resize", updateWidth);
+    };
+  }, [open, orientation]);
 
   // Selectable pool strictly reflects savedCards (我的卡片), deduplicated by id
   const { cardPool, cardPoolMap, resolveCardMap } = useMemo(() => {
@@ -128,6 +155,17 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
   const sheetHeightCm = (packResult.sheetHeightMm / 10).toFixed(1);
   const marginXCm = (packResult.marginXMm / 10).toFixed(2);
   const marginYCm = (packResult.marginYMm / 10).toFixed(2);
+  const rawSheetWidthPx = packResult.sheetWidthMm * SHEET_PX_PER_MM;
+  const rawSheetHeightPx = packResult.sheetHeightMm * SHEET_PX_PER_MM;
+  const previewHorizontalPad =
+    sheetViewportWidth > 0 && sheetViewportWidth < 560 ? 24 : 48;
+  const sheetPreviewScale =
+    sheetViewportWidth > 0
+      ? Math.min(
+          1,
+          Math.max(0.32, (sheetViewportWidth - previewHorizontalPad) / rawSheetWidthPx)
+        )
+      : 1;
 
   const countByCardId = useMemo(() => {
     const counts = new Map<string, number>();
@@ -314,7 +352,7 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
             setDragOverSlotUid(null);
             setIsDraggingOutsidePaper(false);
           }}
-          className="no-print fixed inset-0 z-50 flex items-center justify-center p-4"
+          className="no-print fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4"
         >
           <motion.div
             key="print-sheet-backdrop"
@@ -357,18 +395,18 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
             }}
             transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
             style={{ willChange: "opacity, transform" }}
-            className="am-glass-modal relative z-10 flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-[26px]"
+            className="am-glass-modal relative z-10 flex max-h-[94dvh] w-full max-w-5xl flex-col overflow-hidden rounded-[22px] sm:max-h-[92vh] sm:rounded-[26px]"
           >
             {/* Header */}
-            <div className="flex items-center justify-between border-b border-black/[0.07] bg-white/40 px-6 py-4 backdrop-blur-[12px] dark:border-white/[0.08] dark:bg-white/[0.03]">
-              <div>
+            <div className="flex items-center justify-between gap-3 border-b border-black/[0.07] bg-white/40 px-4 py-3 backdrop-blur-[12px] sm:px-6 sm:py-4 dark:border-white/[0.08] dark:bg-white/[0.03]">
+              <div className="min-w-0">
                 <h2
                   style={{ fontFamily: "var(--font-display)" }}
                   className="text-base font-bold tracking-tight text-[#1D1D1F] dark:text-[#F5F5F7]"
                 >
                   自动排版与导出工作台
                 </h2>
-                <p className="mt-0.5 text-xs text-[#6E6E73] tabular-nums dark:text-[#98989D]">
+                <p className="mt-0.5 text-[11px] text-[#6E6E73] tabular-nums sm:text-xs dark:text-[#98989D]">
                   {orientation === "landscape" ? "横向" : "竖向"} A4 纸张（{sheetWidthCm} ×{" "}
                   {sheetHeightCm} cm）· 已放入 {packResult.placements.length} 张卡片
                   {packResult.placements.length > 0 && (
@@ -383,40 +421,44 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
                 type="button"
                 onClick={onClose}
                 aria-label="关闭排版导出弹窗"
-                className="am-glass-btn rounded-full p-2 text-[#6E6E73] hover:text-[#1D1D1F] dark:text-[#98989D] dark:hover:text-white"
+                className="am-glass-btn shrink-0 rounded-full p-2 text-[#6E6E73] hover:text-[#1D1D1F] dark:text-[#98989D] dark:hover:text-white"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
             {/* Scrollable Content */}
-            <div className="studio-scroll flex-1 space-y-4 overflow-y-auto p-6">
-              <div className="am-glass-card space-y-3.5 rounded-2xl p-4">
+            <div className="studio-scroll flex-1 space-y-3.5 overflow-y-auto p-3 sm:space-y-4 sm:p-6">
+              <div className="am-glass-card space-y-3.5 rounded-2xl p-3 sm:p-4">
                 {/* Row 1: Orientation & Quick Actions */}
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-black/[0.06] pb-3 dark:border-white/[0.08]">
-                  <div className="flex flex-wrap items-center gap-2.5">
+                <div className="flex flex-col gap-2.5 border-b border-black/[0.06] pb-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3 dark:border-white/[0.08]">
+                  <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-2.5">
                     <span className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
                       排版方向
                     </span>
-                    <FluidSegmentedControl<SheetOrientation>
-                      ariaLabel="排版方向"
-                      shape="rounded"
-                      layout="auto"
-                      size="sm"
-                      value={orientation}
-                      onChange={(nextOri) => handleSwitchOrientation(nextOri)}
-                      options={[
-                        { value: "portrait", label: "竖向排版 (21×29.7cm)" },
-                        { value: "landscape", label: "横向排版 (29.7×21cm)" },
-                      ]}
-                    />
+                    <div className="no-scrollbar max-w-full overflow-x-auto pb-0.5">
+                      <div className="inline-flex min-w-max items-center">
+                        <FluidSegmentedControl<SheetOrientation>
+                          ariaLabel="排版方向"
+                          shape="rounded"
+                          layout="auto"
+                          size="sm"
+                          value={orientation}
+                          onChange={(nextOri) => handleSwitchOrientation(nextOri)}
+                          options={[
+                            { value: "portrait", label: "竖向排版 (21×29.7cm)" },
+                            { value: "landscape", label: "横向排版 (29.7×21cm)" },
+                          ]}
+                        />
+                      </div>
+                    </div>
                   </div>
 
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
                       onClick={handleResetToCurrentCard}
-                      className="am-glass-btn inline-flex h-8 items-center gap-1.5 rounded-xl px-3 text-xs font-medium whitespace-nowrap"
+                      className="am-glass-btn inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-medium whitespace-nowrap sm:flex-none"
                     >
                       <RotateCcw className="h-3.5 w-3.5 text-[#6E6E73] dark:text-[#98989D]" />
                       <span>仅排当前卡</span>
@@ -425,7 +467,7 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
                       <button
                         type="button"
                         onClick={() => onSheetItemsChange([])}
-                        className="am-glass-btn inline-flex h-8 items-center gap-1.5 rounded-xl px-3 text-xs font-medium text-[#6E6E73] hover:text-[#1D1D1F] dark:text-[#98989D] dark:hover:text-white whitespace-nowrap"
+                        className="am-glass-btn inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-medium text-[#6E6E73] hover:text-[#1D1D1F] whitespace-nowrap sm:flex-none dark:text-[#98989D] dark:hover:text-white"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                         <span>清空纸面</span>
@@ -455,22 +497,21 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
                         return (
                           <div
                             key={placed.uid}
-                            className="flex items-center gap-2 rounded-xl border border-black/[0.08] bg-white/55 px-2.5 py-1.5 dark:border-white/[0.1] dark:bg-white/[0.06]"
+                            className="flex max-w-full items-center gap-2 rounded-xl border border-black/[0.08] bg-white/55 px-2 py-1.5 sm:px-2.5 dark:border-white/[0.1] dark:bg-white/[0.06]"
                           >
                             <span className="font-mono text-[10.5px] font-bold text-[#6E6E73] tabular-nums dark:text-[#98989D]">
                               #{idx + 1}
                             </span>
                             <div className="h-7 w-7 shrink-0 overflow-hidden rounded-[5px] border border-black/[0.08] bg-[#E8E8ED] dark:border-white/[0.12] dark:bg-[#2C2C2E]">
-                              {thumbUrl ? (
-                                <img
-                                  src={thumbUrl}
-                                  alt={placed.card.title}
-                                  draggable={false}
-                                  className="h-full w-full object-cover select-none"
-                                />
-                              ) : null}
+                              <img
+                                src={thumbUrl || DEFAULT_COVER_PLACEHOLDER_URL}
+                                alt={placed.card.title || "默认唱片封面"}
+                                draggable={false}
+                                onError={handleCoverImageError}
+                                className="h-full w-full object-cover select-none"
+                              />
                             </div>
-                            <div className="min-w-0 max-w-[116px]">
+                            <div className="min-w-0 flex-1 sm:max-w-[116px] sm:flex-none">
                               <div className="truncate text-[11.5px] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
                                 {placed.card.title || "未命名专辑"}
                               </div>
@@ -533,7 +574,7 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
                       我的卡片暂无可排项目，请先在左侧点击「保存卡片」添加至我的卡片
                     </div>
                   ) : (
-                    <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
+                    <div className="no-scrollbar grid max-h-[196px] grid-cols-2 gap-2 overflow-y-auto pb-0.5 sm:flex sm:max-h-none sm:overflow-x-auto sm:overflow-y-visible sm:pb-1">
                       {cardPool.map((item) => {
                       const placedCount = countByCardId.get(item.id) ?? 0;
                       const thumbUrl = resolveDisplayCoverUrl(item.coverUrl);
@@ -552,23 +593,22 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
                             setDragOverSheet(false);
                           }}
                           onClick={() => tryAddCardToSheet(item)}
-                          className={`flex shrink-0 cursor-grab items-center gap-2.5 rounded-[10px] border px-2.5 py-2 text-left transition-all active:cursor-grabbing ${
+                          className={`flex w-full min-w-0 cursor-grab items-center gap-2 rounded-[10px] border px-2 py-2 text-left transition-all active:cursor-grabbing sm:w-auto sm:shrink-0 sm:gap-2.5 sm:px-2.5 ${
                             placedCount > 0
                               ? "border-[#1D1D1F]/40 bg-black/[0.05] dark:border-white/45 dark:bg-white/[0.12]"
                               : "border-black/[0.07] bg-white/55 hover:bg-white/80 dark:border-white/[0.09] dark:bg-white/[0.05] dark:hover:bg-white/[0.1]"
                           }`}
                         >
-                          <div className="h-9 w-9 shrink-0 overflow-hidden rounded-[6px] border border-black/[0.08] bg-[#E8E8ED] dark:border-white/[0.12] dark:bg-[#2C2C2E]">
-                            {thumbUrl ? (
-                              <img
-                                src={thumbUrl}
-                                alt={item.title}
-                                draggable={false}
-                                className="h-full w-full object-cover select-none"
-                              />
-                            ) : null}
+                          <div className="h-8 w-8 shrink-0 overflow-hidden rounded-[6px] border border-black/[0.08] bg-[#E8E8ED] sm:h-9 sm:w-9 dark:border-white/[0.12] dark:bg-[#2C2C2E]">
+                            <img
+                              src={thumbUrl || DEFAULT_COVER_PLACEHOLDER_URL}
+                              alt={item.title || "默认唱片封面"}
+                              draggable={false}
+                              onError={handleCoverImageError}
+                              className="h-full w-full object-cover select-none"
+                            />
                           </div>
-                          <div className="min-w-0 max-w-[150px]">
+                          <div className="min-w-0 flex-1 sm:max-w-[150px] sm:flex-none">
                             <div className="truncate text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
                               {item.title || "未命名专辑"}
                             </div>
@@ -606,8 +646,17 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
                     </div>
                   </div>
                 )}
-                <div className="no-scrollbar flex justify-center overflow-auto p-6">
-                  <div className="inline-flex flex-col shadow-[0_18px_46px_rgba(0,0,0,0.16)]">
+                <div
+                  ref={sheetViewportRef}
+                  className="no-scrollbar flex justify-center overflow-hidden p-3 sm:overflow-auto sm:p-6"
+                >
+                  <div
+                    className="relative shrink-0 shadow-[0_18px_46px_rgba(0,0,0,0.16)]"
+                    style={{
+                      width: `${rawSheetWidthPx * sheetPreviewScale}px`,
+                      height: `${rawSheetHeightPx * sheetPreviewScale}px`,
+                    }}
+                  >
                   <div
                     onDragOver={(e) => {
                       const hasPool =
@@ -666,8 +715,10 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
                           : ""
                     }`}
                     style={{
-                      width: `${packResult.sheetWidthMm * SHEET_PX_PER_MM}px`,
-                      height: `${packResult.sheetHeightMm * SHEET_PX_PER_MM}px`,
+                      width: `${rawSheetWidthPx}px`,
+                      height: `${rawSheetHeightPx}px`,
+                      transform: `scale(${sheetPreviewScale})`,
+                      transformOrigin: "top left",
                     }}
                   >
                     {packResult.placements.length === 0 ? (
@@ -781,10 +832,10 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
             </div>
 
             {/* Footer Actions */}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-black/[0.07] bg-white/45 px-6 py-4 backdrop-blur-[12px] dark:border-white/[0.08] dark:bg-white/[0.04]">
-              <div className="flex flex-wrap items-center gap-3 text-xs text-[#6E6E73] dark:text-[#98989D]">
+            <div className="flex flex-col gap-3 border-t border-black/[0.07] bg-white/45 px-4 py-3 backdrop-blur-[12px] sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-6 sm:py-4 dark:border-white/[0.08] dark:bg-white/[0.04]">
+              <div className="flex flex-col gap-2.5 text-xs text-[#6E6E73] sm:flex-row sm:flex-wrap sm:items-center sm:gap-3 dark:text-[#98989D]">
                 <div className="flex items-center gap-2">
-                  <span className="whitespace-nowrap font-medium">PNG 清晰度</span>
+                  <span className="shrink-0 whitespace-nowrap font-medium">PNG 清晰度</span>
                   <AppleGlassSelect
                     ariaLabel="无损 PNG 分辨率"
                     size="sm"
@@ -792,43 +843,47 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
                     value={exportWidth}
                     options={EXPORT_WIDTH_OPTIONS}
                     onChange={(nextWidth) => onExportWidthChange(nextWidth)}
-                    className="w-[215px]"
+                    className="min-w-0 flex-1 sm:w-[215px] sm:flex-none"
                   />
                 </div>
 
-                <div className="flex items-center gap-1.5">
-                  <span className="whitespace-nowrap font-medium">图片边框</span>
-                  <FluidSegmentedControl<"a4" | "borderless">
-                    ariaLabel="图片边框"
-                    shape="rounded"
-                    layout="auto"
-                    size="sm"
-                    value={pngWithA4Border ? "a4" : "borderless"}
-                    onChange={(mode) => onPngWithA4BorderChange(mode === "a4")}
-                    options={[
-                      {
-                        value: "a4",
-                        label: "带 A4 纸边框",
-                        title: "以当前 A4 排版合成导出为一张图片",
-                      },
-                      {
-                        value: "borderless",
-                        label: "无白边独立图",
-                        title: "去掉 A4 白边，按卡片实际尺寸逐张独立导出",
-                      },
-                    ]}
-                  />
+                <div className="flex items-center gap-2">
+                  <span className="shrink-0 whitespace-nowrap font-medium">图片边框</span>
+                  <div className="no-scrollbar min-w-0 flex-1 overflow-x-auto pb-0.5 sm:flex-none">
+                    <div className="inline-flex min-w-max items-center">
+                      <FluidSegmentedControl<"a4" | "borderless">
+                        ariaLabel="图片边框"
+                        shape="rounded"
+                        layout="auto"
+                        size="sm"
+                        value={pngWithA4Border ? "a4" : "borderless"}
+                        onChange={(mode) => onPngWithA4BorderChange(mode === "a4")}
+                        options={[
+                          {
+                            value: "a4",
+                            label: "带 A4 纸边框",
+                            title: "以当前 A4 排版合成导出为一张图片",
+                          },
+                          {
+                            value: "borderless",
+                            label: "无白边独立图",
+                            title: "去掉 A4 白边，按卡片实际尺寸逐张独立导出",
+                          },
+                        ]}
+                      />
+                    </div>
+                  </div>
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2.5">
+              <div className="grid w-full grid-cols-2 items-center gap-2 sm:flex sm:w-auto sm:gap-2.5">
                 <button
                   type="button"
                   disabled={
                     exportingPng || exportingPdf || packResult.placements.length === 0
                   }
                   onClick={handlePngClick}
-                  className="am-glass-btn inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-medium disabled:opacity-50 whitespace-nowrap"
+                  className="am-glass-btn inline-flex h-9 items-center justify-center gap-1.5 rounded-full px-4 text-xs font-medium disabled:opacity-50 whitespace-nowrap"
                 >
                   {exportingPng ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -844,7 +899,7 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
                     exportingPng || exportingPdf || packResult.placements.length === 0
                   }
                   onClick={handlePdfClick}
-                  className="am-glass-btn-primary inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold disabled:opacity-50 whitespace-nowrap"
+                  className="am-glass-btn-primary inline-flex h-9 items-center justify-center gap-1.5 rounded-full px-4 text-xs font-semibold disabled:opacity-50 whitespace-nowrap"
                 >
                   {exportingPdf ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />

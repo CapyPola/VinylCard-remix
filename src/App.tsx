@@ -4,9 +4,13 @@ import {
   BookmarkPlus,
   Check,
   Compass,
+  Disc3,
   Download,
   FilePlus2,
+  FolderPlus,
+  HelpCircle,
   Library,
+  Menu,
   MessageSquare,
   PenLine,
   Printer,
@@ -36,6 +40,7 @@ import {
   resolveShowSpineText,
   resolveSpineDisplayMode,
   resolveSpineTextColor,
+  stripCardForCommunity,
   type CardFontPresetId,
   type CardTextModuleId,
   type VinylCardData,
@@ -308,6 +313,7 @@ export default function App() {
   }, []);
 
   const [activeTab, setActiveTab] = useState<StudioTab>("edit");
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(() =>
     readCurrentUser()
   );
@@ -598,15 +604,36 @@ export default function App() {
   const [zoomScale, setZoomScale] = useState<number>(0.9);
   const [panOffset, setPanOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [isDraggingZoom, setIsDraggingZoom] = useState(false);
+  const zoomScaleRef = useRef<number>(0.9);
+  const panOffsetRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchRef = useRef<{
+    startMidX: number;
+    startMidY: number;
+    startDist: number;
+    originX: number;
+    originY: number;
+    originScale: number;
+  } | null>(null);
   const zoomDragRef = useRef<{
     active: boolean;
+    pointerId: number;
     startX: number;
     startY: number;
     originX: number;
     originY: number;
     moved: boolean;
     startedOnCard: boolean;
+    hadPinch: boolean;
   } | null>(null);
+
+  useEffect(() => {
+    zoomScaleRef.current = zoomScale;
+  }, [zoomScale]);
+
+  useEffect(() => {
+    panOffsetRef.current = panOffset;
+  }, [panOffset]);
 
   const dims = getEffectiveCardDimensions(card);
   const displayCoverUrl = resolveDisplayCoverUrl(card.coverUrl);
@@ -675,12 +702,13 @@ export default function App() {
     const updateScale = () => {
       const rect = el.getBoundingClientRect();
       if (rect.width < 40 || rect.height < 40) return;
-      const availW = Math.max(260, rect.width - 48);
-      const availH = Math.max(320, rect.height - 56);
+      const padX = rect.width < 640 ? 24 : 48;
+      const availW = Math.max(220, rect.width - padX);
+      const availH = Math.max(280, rect.height - 56);
       const scaleW = availW / totalStageWidthPx;
       const scaleH = availH / totalStageHeightPx;
       const next = Math.min(1, scaleW, scaleH);
-      setPreviewScale(Math.max(0.3, Number(next.toFixed(3))));
+      setPreviewScale(Math.max(0.28, Number(next.toFixed(3))));
     };
 
     updateScale();
@@ -697,30 +725,97 @@ export default function App() {
 
   useEffect(() => {
     if (!zoomOpen) return;
+    const clampZoomScale = (value: number) => Math.min(4.0, Math.max(0.22, value));
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setZoomOpen(false);
       }
     };
     const onPointerMove = (e: PointerEvent) => {
+      const pointers = activePointersRef.current;
+      if (!pointers.has(e.pointerId)) return;
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      if (pointers.size >= 2) {
+        const [p1, p2] = Array.from(pointers.values());
+        const midX = (p1.x + p2.x) / 2;
+        const midY = (p1.y + p2.y) / 2;
+        const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+        if (!pinchRef.current) {
+          pinchRef.current = {
+            startMidX: midX,
+            startMidY: midY,
+            startDist: Math.max(12, dist),
+            originX: panOffsetRef.current.x,
+            originY: panOffsetRef.current.y,
+            originScale: zoomScaleRef.current,
+          };
+          if (zoomDragRef.current) {
+            zoomDragRef.current.hadPinch = true;
+            zoomDragRef.current.moved = true;
+          }
+          return;
+        }
+        const pinch = pinchRef.current;
+        const nextScale = clampZoomScale(pinch.originScale * (dist / pinch.startDist));
+        const ratio = nextScale / pinch.originScale;
+        const centerX = window.innerWidth / 2;
+        const centerY = window.innerHeight / 2;
+        const nextPan = {
+          x: midX - centerX - (pinch.startMidX - centerX - pinch.originX) * ratio,
+          y: midY - centerY - (pinch.startMidY - centerY - pinch.originY) * ratio,
+        };
+        zoomScaleRef.current = nextScale;
+        panOffsetRef.current = nextPan;
+        setZoomScale(nextScale);
+        setPanOffset(nextPan);
+        return;
+      }
+
       const st = zoomDragRef.current;
-      if (!st || !st.active) return;
+      if (!st || !st.active || st.pointerId !== e.pointerId) return;
       const dx = e.clientX - st.startX;
       const dy = e.clientY - st.startY;
       if (!st.moved && Math.hypot(dx, dy) > 4) {
         st.moved = true;
       }
       if (st.moved) {
-        setPanOffset({ x: st.originX + dx, y: st.originY + dy });
+        const nextPan = { x: st.originX + dx, y: st.originY + dy };
+        panOffsetRef.current = nextPan;
+        setPanOffset(nextPan);
       }
     };
-    const onPointerUp = () => {
-      const st = zoomDragRef.current;
-      if (!st) return;
-      zoomDragRef.current = null;
-      setIsDraggingZoom(false);
-      if (!st.moved && !st.startedOnCard) {
-        setZoomOpen(false);
+    const onPointerUp = (e: PointerEvent) => {
+      const pointers = activePointersRef.current;
+      if (!pointers.has(e.pointerId)) return;
+      pointers.delete(e.pointerId);
+
+      if (pointers.size === 1) {
+        const [[remainId, remainPos]] = Array.from(pointers.entries());
+        pinchRef.current = null;
+        zoomDragRef.current = {
+          active: true,
+          pointerId: remainId,
+          startX: remainPos.x,
+          startY: remainPos.y,
+          originX: panOffsetRef.current.x,
+          originY: panOffsetRef.current.y,
+          moved: true,
+          startedOnCard: true,
+          hadPinch: true,
+        };
+        return;
+      }
+
+      if (pointers.size === 0) {
+        const st = zoomDragRef.current;
+        pinchRef.current = null;
+        zoomDragRef.current = null;
+        setIsDraggingZoom(false);
+        if (st && !st.moved && !st.hadPinch && !st.startedOnCard) {
+          setZoomOpen(false);
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -733,7 +828,11 @@ export default function App() {
       if (zoomMode !== "2d") return;
       e.preventDefault();
       const factor = Math.exp(-e.deltaY * 0.0014);
-      setZoomScale((prev) => Math.min(4.0, Math.max(0.35, prev * factor)));
+      setZoomScale((prev) => {
+        const next = clampZoomScale(prev * factor);
+        zoomScaleRef.current = next;
+        return next;
+      });
     };
     overlayEl?.addEventListener("wheel", onWheelNative, { passive: false });
 
@@ -743,11 +842,32 @@ export default function App() {
       window.removeEventListener("pointerup", onPointerUp);
       window.removeEventListener("pointercancel", onPointerUp);
       overlayEl?.removeEventListener("wheel", onWheelNative);
+      activePointersRef.current.clear();
+      pinchRef.current = null;
+      zoomDragRef.current = null;
     };
   }, [zoomOpen, zoomMode]);
 
   const openZoomModal = () => {
-    setZoomScale(0.85);
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const isNarrow = vw < 1024;
+    const availW = Math.max(220, vw - (isNarrow ? 24 : 88));
+    const availH = Math.max(240, vh - (isNarrow ? 196 : 168));
+    const zoomStageW = displayCardWidthPx * 2 + 32;
+    const zoomStageH = Math.max(
+      displayFrontHeightPx,
+      (dims.isTrifold ? displaySpineHeightPx + 20 : 0) + displayBackHeightPx
+    );
+    const fitScale = Math.min(availW / zoomStageW, availH / zoomStageH, isNarrow ? 0.95 : 0.92);
+    const initialScale = Math.max(0.22, Number(fitScale.toFixed(3)));
+    zoomScaleRef.current = initialScale;
+    panOffsetRef.current = { x: 0, y: 0 };
+    activePointersRef.current.clear();
+    pinchRef.current = null;
+    zoomDragRef.current = null;
+    setIsDraggingZoom(false);
+    setZoomScale(initialScale);
     setPanOffset({ x: 0, y: 0 });
     setZoomFoldDegrees(178);
     setZoomActivePreset("front-angle");
@@ -1380,16 +1500,18 @@ export default function App() {
     const now = Date.now();
     const authorNickname = currentUser.nickname || currentUser.username;
     const needsReview = Boolean(duplicateMatch);
-    const normalizedCard = normalizeCard({
-      ...sourceCard,
-      tagline: resolveEffectiveTagline(sourceCard),
-      editionInfo: resolveEffectiveEditionInfo(sourceCard),
-      awardsAndReviews: resolveEffectiveAwards(sourceCard),
-      musicalCharacteristics: resolveEffectiveCharacteristics(sourceCard),
-      communityFieldSelections: undefined,
-      communitySourceId: undefined,
-      updatedAt: now,
-    });
+    const normalizedCard = stripCardForCommunity(
+      normalizeCard({
+        ...sourceCard,
+        tagline: resolveEffectiveTagline(sourceCard),
+        editionInfo: resolveEffectiveEditionInfo(sourceCard),
+        awardsAndReviews: resolveEffectiveAwards(sourceCard),
+        musicalCharacteristics: resolveEffectiveCharacteristics(sourceCard),
+        communityFieldSelections: undefined,
+        communitySourceId: undefined,
+        updatedAt: now,
+      })
+    );
     const albumTitle = normalizedCard.title || "未命名专辑";
     const dupCatalog =
       duplicateMatch?.card.catalogNumber?.trim() ||
@@ -1863,7 +1985,7 @@ export default function App() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -10, scale: 0.96 }}
             transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-            className="no-print pointer-events-none fixed top-4 left-1/2 z-[120] w-max max-w-[min(92vw,480px)] -translate-x-1/2"
+            className="no-print pointer-events-none fixed top-[calc(1rem+env(safe-area-inset-top))] left-1/2 z-[120] w-max max-w-[min(92vw,480px)] -translate-x-1/2"
           >
             <div className="am-glass-dropdown pointer-events-auto flex items-center gap-2.5 rounded-full px-3.5 py-1.5 text-xs font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">
               {notice.coverUrl ? (
@@ -1918,7 +2040,7 @@ export default function App() {
           }}
         />
 
-        <header className="am-glass-sidebar sticky top-0 z-30 shrink-0 border-b px-4 py-3 lg:hidden">
+        <header className="am-glass-sidebar sticky top-0 z-30 shrink-0 border-b px-4 pt-[calc(0.625rem+env(safe-area-inset-top))] pb-2.5 lg:hidden">
           <div className="flex items-center justify-between gap-3">
             <button
               type="button"
@@ -1927,7 +2049,7 @@ export default function App() {
               title="查看操作方法教程"
               aria-label="打开 VinylCard 操作方法教程"
               style={{ fontFamily: "var(--font-display)" }}
-              className={`inline-flex cursor-pointer items-center gap-2 rounded-xl px-1.5 py-0.5 text-[19px] font-bold tracking-tight text-[#1D1D1F] dark:text-[#F5F5F7] whitespace-nowrap shrink-0 border-0 bg-transparent text-left transition-all duration-300 ${
+              className={`inline-flex cursor-pointer items-center gap-2 rounded-xl px-1 py-0.5 text-[18px] font-bold tracking-tight text-[#1D1D1F] dark:text-[#F5F5F7] whitespace-nowrap shrink-0 border-0 bg-transparent text-left transition-all duration-300 ${
                 brandMinimizePulse
                   ? "scale-[1.04] bg-[#007AFF]/12 ring-2 ring-[#007AFF]/50 dark:bg-[#0A84FF]/18 dark:ring-[#0A84FF]/55"
                   : ""
@@ -1940,93 +2062,6 @@ export default function App() {
               />
               <span>VinylCard</span>
             </button>
-
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={handleAccountEntryClick}
-                className={`am-glass-btn inline-flex items-center gap-1.5 rounded-full py-1 pr-2.5 pl-1 text-[11px] font-medium whitespace-nowrap ${
-                  activeTab === "account" && currentUser
-                    ? "ring-1 ring-black/25 dark:ring-white/30"
-                    : ""
-                }`}
-              >
-                <UserAvatarSquare user={currentUser} size="sm" className="h-5 w-5 rounded-[6px]" />
-                <span>我的</span>
-                {currentUser && (
-                  <UserTitleBadge tier={resolveUserTitleTier(currentUser)} size="xs" />
-                )}
-                {currentUser && unreadNotificationCount > 0 ? (
-                  <span className="inline-flex h-[16px] min-w-[16px] items-center justify-center rounded-full bg-[#FF3B30] px-1 text-[10px] font-bold leading-none text-white tabular-nums dark:bg-[#FF453A]">
-                    {unreadNotificationCount > 99 ? "99+" : unreadNotificationCount}
-                  </span>
-                ) : currentUser?.role === "admin" && pendingReviewCount > 0 ? (
-                  <span className="rounded-full bg-[#FF9500]/20 px-1.5 py-0.5 text-[10px] font-semibold text-[#C96B00] tabular-nums dark:bg-[#FF9F0A]/25 dark:text-[#FF9F0A]">
-                    {pendingReviewCount}
-                  </span>
-                ) : null}
-              </button>
-              <button
-                type="button"
-                onClick={() => archiveFileInputRef.current?.click()}
-                className="am-glass-btn inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-[11px] font-medium whitespace-nowrap"
-              >
-                <Upload className="h-3 w-3" />
-                <span>导入</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleExportSingleCardArchive(card)}
-                className="am-glass-btn inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-[11px] font-medium whitespace-nowrap"
-              >
-                <Download className="h-3 w-3" />
-                <span>导出</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleSaveToArchive}
-                className="am-glass-btn-contrast inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[11px] font-semibold whitespace-nowrap"
-              >
-                {savedJustNow ? (
-                  <Check className="h-3 w-3" />
-                ) : (
-                  <BookmarkPlus className="h-3 w-3" />
-                )}
-                <span>{savedJustNow ? "已保存" : "保存"}</span>
-              </button>
-            </div>
-          </div>
-
-          <div
-            data-tour="sidebar-nav"
-            className="no-scrollbar mt-2 flex items-center gap-1.5 overflow-x-auto rounded-full bg-black/[0.05] dark:bg-white/[0.08] p-1"
-          >
-            {(
-              [
-                { id: "edit", label: "信息录入" },
-                { id: "archive", label: `我的卡片 (${savedCards.length})` },
-                { id: "community", label: "卡片社区" },
-                { id: "feedback", label: "意见反馈" },
-              ] as const
-            ).map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => {
-                  if (t.id === "community") {
-                    setCommunityResetSignal((s) => s + 1);
-                  }
-                  setActiveTab(t.id);
-                }}
-                className={`flex-1 rounded-full px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  activeTab === t.id
-                    ? "border border-black/25 bg-white/70 text-[#1D1D1F] dark:border-white/30 dark:bg-white/[0.14] dark:text-[#F5F5F7]"
-                    : "border border-transparent text-[#6E6E73] hover:text-[#1D1D1F] dark:text-[#98989D] dark:hover:text-[#F5F5F7]"
-                }`}
-              >
-                {t.label}
-              </button>
-            ))}
           </div>
         </header>
 
@@ -2194,7 +2229,7 @@ export default function App() {
           </div>
         </aside>
 
-        <main className="relative flex w-full flex-1 flex-col lg:min-h-0 lg:flex-row lg:overflow-hidden">
+        <main className="relative flex w-full flex-1 flex-col pb-[calc(64px+env(safe-area-inset-bottom))] lg:min-h-0 lg:flex-row lg:overflow-hidden lg:pb-0">
           {hasVisitedCommunity && (
             <motion.div
               aria-hidden={activeTab !== "community"}
@@ -2481,7 +2516,7 @@ export default function App() {
             >
               <section
                 data-tour="editor-pane"
-                className="am-editor-pane no-scrollbar w-full border-b border-black/[0.07] px-6 py-6 dark:border-white/[0.08] lg:h-full lg:w-[500px] lg:shrink-0 lg:overflow-y-auto lg:border-r lg:border-b-0 xl:w-[540px]"
+                className="am-editor-pane no-scrollbar w-full border-b border-black/[0.07] px-4 py-4 sm:px-6 sm:py-6 dark:border-white/[0.08] lg:h-full lg:w-[500px] lg:shrink-0 lg:overflow-y-auto lg:border-r lg:border-b-0 xl:w-[540px]"
               >
                 <CardEditorPanel
                   card={card}
@@ -2502,6 +2537,20 @@ export default function App() {
                     setActiveTab("community");
                   }}
                 />
+                <div data-tour="archive-actions-mobile" className="mt-5 lg:hidden">
+                  <button
+                    type="button"
+                    onClick={handleSaveToArchive}
+                    className="am-glass-btn-contrast flex h-10 w-full items-center justify-center gap-1.5 rounded-full px-4 text-sm font-semibold"
+                  >
+                    {savedJustNow ? (
+                      <Check className="h-4 w-4" />
+                    ) : (
+                      <BookmarkPlus className="h-4 w-4" />
+                    )}
+                    <span>{savedJustNow ? "已保存至档案库" : "保存至档案库"}</span>
+                  </button>
+                </div>
               </section>
 
           <section
@@ -2515,69 +2564,75 @@ export default function App() {
               }}
             />
 
-            <div className="relative z-10 shrink-0 px-6 pt-4">
-              <div className="flex h-8 items-center justify-between gap-3">
+            <div className="relative z-10 shrink-0 px-4 pt-4 sm:px-6">
+              <div className="flex min-h-8 flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
                 <div
-                  className="flex h-8 min-w-0 items-center gap-2"
+                  className={
+                    selectedModule
+                      ? "flex w-full min-w-0 flex-col gap-1.5 sm:min-h-8 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:gap-2"
+                      : "hidden sm:flex sm:min-h-8 sm:min-w-0"
+                  }
                   onClick={(e) => e.stopPropagation()}
                 >
                   {selectedModule && (
-                    <div className="flex h-8 items-center gap-2">
+                    <>
                       <span className="text-xs font-medium text-[#3A3A3C] whitespace-nowrap dark:text-[#D1D1D6]">
                         已选「{CARD_TEXT_MODULE_LABELS[selectedModule]}」
                       </span>
-                      <AppleGlassSelect<CardFontPresetId>
-                        ariaLabel="修改选中模块字体"
-                        size="sm"
-                        value={card.moduleFonts?.[selectedModule] ?? "default"}
-                        options={CARD_FONT_OPTIONS.map((f) => ({
-                          value: f.value,
-                          label: f.label,
-                          description: f.description,
-                          fontFamily: f.fontFamily,
-                        }))}
-                        onChange={(val) =>
-                          handleModuleFontChange(selectedModule, val)
-                        }
-                        className="w-[210px]"
-                      />
-                      <AppleGlassSelect<string>
-                        ariaLabel="修改选中模块字号"
-                        size="sm"
-                        value={String(
-                          MODULE_FONT_SIZE_OPTIONS.reduce((best, opt) => {
-                            const target = Math.max(
-                              100,
-                              card.moduleFontSizes?.[selectedModule] ?? 100
-                            );
-                            return Math.abs(opt.value - target) <
-                              Math.abs(best.value - target)
-                              ? opt
-                              : best;
-                          }).value
-                        )}
-                        options={MODULE_FONT_SIZE_OPTIONS.map((opt) => ({
-                          value: String(opt.value),
-                          label: opt.label,
-                        }))}
-                        onChange={(val) =>
-                          handleModuleFontSizeChange(selectedModule, Number(val))
-                        }
-                        className="w-[118px]"
-                      />
-                    </div>
+                      <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto sm:flex-none">
+                        <AppleGlassSelect<CardFontPresetId>
+                          ariaLabel="修改选中模块字体"
+                          size="sm"
+                          value={card.moduleFonts?.[selectedModule] ?? "default"}
+                          options={CARD_FONT_OPTIONS.map((f) => ({
+                            value: f.value,
+                            label: f.label,
+                            description: f.description,
+                            fontFamily: f.fontFamily,
+                          }))}
+                          onChange={(val) =>
+                            handleModuleFontChange(selectedModule, val)
+                          }
+                          className="min-w-0 flex-1 sm:w-[210px] sm:flex-none"
+                        />
+                        <AppleGlassSelect<string>
+                          ariaLabel="修改选中模块字号"
+                          size="sm"
+                          value={String(
+                            MODULE_FONT_SIZE_OPTIONS.reduce((best, opt) => {
+                              const target = Math.max(
+                                100,
+                                card.moduleFontSizes?.[selectedModule] ?? 100
+                              );
+                              return Math.abs(opt.value - target) <
+                                Math.abs(best.value - target)
+                                ? opt
+                                : best;
+                            }).value
+                          )}
+                          options={MODULE_FONT_SIZE_OPTIONS.map((opt) => ({
+                            value: String(opt.value),
+                            label: opt.label,
+                          }))}
+                          onChange={(val) =>
+                            handleModuleFontSizeChange(selectedModule, Number(val))
+                          }
+                          className="w-[112px] shrink-0 sm:w-[118px]"
+                        />
+                      </div>
+                    </>
                   )}
                 </div>
 
                 <div
                   data-tour="preview-actions"
-                  className="flex h-8 shrink-0 items-center gap-2"
+                  className="grid w-full grid-cols-2 items-center gap-2 sm:flex sm:h-8 sm:w-auto sm:shrink-0"
                   onClick={(e) => e.stopPropagation()}
                 >
                   <button
                     type="button"
                     onClick={openZoomModal}
-                    className="am-glass-btn inline-flex h-8 items-center gap-1.5 rounded-xl px-3.5 text-xs font-medium whitespace-nowrap shrink-0"
+                    className="am-glass-btn inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-medium whitespace-nowrap sm:w-auto sm:px-3.5 sm:shrink-0"
                   >
                     <ZoomIn className="h-3.5 w-3.5 text-[#6E6E73] dark:text-[#AEAEB2]" />
                     <span>放大查看</span>
@@ -2586,7 +2641,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={openPrintAndExportModal}
-                    className="am-glass-btn-contrast inline-flex h-8 items-center gap-1.5 rounded-xl px-4 text-xs font-semibold whitespace-nowrap shrink-0"
+                    className="am-glass-btn-contrast inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold whitespace-nowrap sm:w-auto sm:px-4 sm:shrink-0"
                   >
                     <Printer className="h-3.5 w-3.5" />
                     <span>排版 / 导出</span>
@@ -2598,7 +2653,7 @@ export default function App() {
             <div
               ref={previewStageRef}
               data-tour="preview-stage"
-              className="relative z-10 flex flex-1 items-center justify-center overflow-hidden px-6 py-5"
+              className="relative z-10 flex min-h-[300px] flex-1 items-center justify-center overflow-hidden px-3 py-5 sm:px-6"
             >
               <div
                 className="relative shrink-0"
@@ -2780,21 +2835,47 @@ export default function App() {
             aria-label="卡片细节放大与 3D 实体预览"
             onDragStart={(e) => e.preventDefault()}
             onPointerDown={(e) => {
-              if (zoomMode !== "2d" || e.button !== 0) return;
+              if (zoomMode !== "2d") return;
+              if (e.pointerType === "mouse" && e.button !== 0) return;
               const target = e.target as HTMLElement;
               if (target.closest("[data-zoom-toolbar]")) return;
-              zoomDragRef.current = {
-                active: true,
-                startX: e.clientX,
-                startY: e.clientY,
-                originX: panOffset.x,
-                originY: panOffset.y,
-                moved: false,
-                startedOnCard: Boolean(target.closest("[data-zoom-card]")),
-              };
+              const pointers = activePointersRef.current;
+              pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+              if (pointers.size === 1) {
+                pinchRef.current = null;
+                zoomDragRef.current = {
+                  active: true,
+                  pointerId: e.pointerId,
+                  startX: e.clientX,
+                  startY: e.clientY,
+                  originX: panOffsetRef.current.x,
+                  originY: panOffsetRef.current.y,
+                  moved: false,
+                  startedOnCard: Boolean(target.closest("[data-zoom-card]")),
+                  hadPinch: false,
+                };
+              } else if (pointers.size >= 2) {
+                const [p1, p2] = Array.from(pointers.values());
+                const midX = (p1.x + p2.x) / 2;
+                const midY = (p1.y + p2.y) / 2;
+                const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+                pinchRef.current = {
+                  startMidX: midX,
+                  startMidY: midY,
+                  startDist: Math.max(12, dist),
+                  originX: panOffsetRef.current.x,
+                  originY: panOffsetRef.current.y,
+                  originScale: zoomScaleRef.current,
+                };
+                if (zoomDragRef.current) {
+                  zoomDragRef.current.hadPinch = true;
+                  zoomDragRef.current.moved = true;
+                }
+              }
               setIsDraggingZoom(true);
             }}
-            className={`no-print fixed inset-0 z-50 flex items-center justify-center overflow-hidden select-none ${
+            className={`no-print fixed inset-0 z-50 flex touch-none items-center justify-center overflow-hidden select-none ${
               zoomMode === "3d"
                 ? "cursor-default"
                 : isDraggingZoom
@@ -2850,7 +2931,7 @@ export default function App() {
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.92 }}
               transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-              className="am-glass-btn absolute top-5 right-5 z-40 flex h-9 w-9 items-center justify-center rounded-full text-[#1D1D1F] dark:text-[#F5F5F7]"
+              className="am-glass-btn absolute top-[calc(1.25rem+env(safe-area-inset-top))] right-4 z-40 flex h-9 w-9 items-center justify-center rounded-full text-[#1D1D1F] sm:right-5 dark:text-[#F5F5F7]"
             >
               <X className="h-4 w-4" />
             </motion.button>
@@ -3101,6 +3182,295 @@ export default function App() {
           onConfirmUpload={handleConfirmUploadCard}
         />
       )}
+      {/* Mobile Bottom Icon Navigation Bar (< lg) */}
+      <nav
+        aria-label="移动端底部导航"
+        data-tour="sidebar-nav-mobile"
+        className="am-glass-sidebar no-print fixed inset-x-0 bottom-0 z-40 border-t px-1 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))] lg:hidden"
+      >
+        <div className="mx-auto grid max-w-lg grid-cols-5 items-center gap-0.5">
+          <button
+            type="button"
+            onClick={() => {
+              setMobileMoreOpen(false);
+              setActiveTab("edit");
+            }}
+            className={`relative flex h-12 flex-col items-center justify-center gap-0.5 rounded-xl transition-colors ${
+              activeTab === "edit"
+                ? "bg-black/[0.07] font-semibold text-[#1D1D1F] dark:bg-white/[0.14] dark:text-[#F5F5F7]"
+                : "text-[#6E6E73] active:bg-black/[0.04] dark:text-[#98989D] dark:active:bg-white/[0.06]"
+            }`}
+          >
+            <PenLine className="h-[19px] w-[19px] shrink-0" />
+            <span className="text-[10px] leading-none">录入</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setMobileMoreOpen(false);
+              setActiveTab("archive");
+            }}
+            className={`relative flex h-12 flex-col items-center justify-center gap-0.5 rounded-xl transition-colors ${
+              activeTab === "archive"
+                ? "bg-black/[0.07] font-semibold text-[#1D1D1F] dark:bg-white/[0.14] dark:text-[#F5F5F7]"
+                : "text-[#6E6E73] active:bg-black/[0.04] dark:text-[#98989D] dark:active:bg-white/[0.06]"
+            }`}
+          >
+            <span className="relative flex items-center justify-center">
+              <Library className="h-[19px] w-[19px] shrink-0" />
+              {savedCards.length > 0 && (
+                <span className="absolute -top-1.5 -right-2.5 inline-flex h-[14px] min-w-[14px] items-center justify-center rounded-full bg-black/[0.09] px-1 text-[9px] font-semibold leading-none text-[#3A3A3C] tabular-nums dark:bg-white/[0.18] dark:text-[#F5F5F7]">
+                  {savedCards.length > 99 ? "99+" : savedCards.length}
+                </span>
+              )}
+            </span>
+            <span className="text-[10px] leading-none">卡片</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setMobileMoreOpen(false);
+              setCommunityResetSignal((s) => s + 1);
+              setActiveTab("community");
+            }}
+            className={`relative flex h-12 flex-col items-center justify-center gap-0.5 rounded-xl transition-colors ${
+              activeTab === "community"
+                ? "bg-black/[0.07] font-semibold text-[#1D1D1F] dark:bg-white/[0.14] dark:text-[#F5F5F7]"
+                : "text-[#6E6E73] active:bg-black/[0.04] dark:text-[#98989D] dark:active:bg-white/[0.06]"
+            }`}
+          >
+            <Compass className="h-[19px] w-[19px] shrink-0" />
+            <span className="text-[10px] leading-none">社区</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setMobileMoreOpen(false);
+              handleAccountEntryClick();
+            }}
+            className={`relative flex h-12 flex-col items-center justify-center gap-0.5 rounded-xl transition-colors ${
+              activeTab === "account" && currentUser
+                ? "bg-black/[0.07] font-semibold text-[#1D1D1F] dark:bg-white/[0.14] dark:text-[#F5F5F7]"
+                : "text-[#6E6E73] active:bg-black/[0.04] dark:text-[#98989D] dark:active:bg-white/[0.06]"
+            }`}
+          >
+            <span className="relative flex items-center justify-center">
+              <UserAvatarSquare
+                user={currentUser}
+                size="sm"
+                className="h-[20px] w-[20px] rounded-[6px]"
+              />
+              {currentUser && unreadNotificationCount > 0 ? (
+                <span className="absolute -top-1.5 -right-2.5 inline-flex h-[15px] min-w-[15px] items-center justify-center rounded-full bg-[#FF3B30] px-1 text-[9px] font-bold leading-none text-white tabular-nums dark:bg-[#FF453A]">
+                  {unreadNotificationCount > 99 ? "99+" : unreadNotificationCount}
+                </span>
+              ) : currentUser?.role === "admin" && pendingReviewCount > 0 ? (
+                <span className="absolute -top-1 -right-2 inline-flex h-[14px] min-w-[14px] items-center justify-center rounded-full bg-[#FF9500] px-1 text-[9px] font-bold leading-none text-white tabular-nums">
+                  {pendingReviewCount > 99 ? "99+" : pendingReviewCount}
+                </span>
+              ) : null}
+            </span>
+            <span className="text-[10px] leading-none">我的</span>
+          </button>
+
+          <button
+            type="button"
+            aria-expanded={mobileMoreOpen}
+            aria-label="更多菜单"
+            onClick={() => setMobileMoreOpen(true)}
+            className={`relative flex h-12 flex-col items-center justify-center gap-0.5 rounded-xl transition-colors ${
+              mobileMoreOpen || activeTab === "feedback"
+                ? "bg-black/[0.07] font-semibold text-[#1D1D1F] dark:bg-white/[0.14] dark:text-[#F5F5F7]"
+                : "text-[#6E6E73] active:bg-black/[0.04] dark:text-[#98989D] dark:active:bg-white/[0.06]"
+            }`}
+          >
+            <Menu className="h-[19px] w-[19px] shrink-0" />
+            <span className="text-[10px] leading-none">更多</span>
+          </button>
+        </div>
+      </nav>
+
+      {/* Mobile Slide-Out "More" Sidebar Drawer (< lg) */}
+      <AnimatePresence>
+        {mobileMoreOpen && (
+          <div className="no-print fixed inset-0 z-[70] lg:hidden">
+            <motion.div
+              key="mobile-more-backdrop"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.2, ease: "easeOut" }}
+              onClick={() => setMobileMoreOpen(false)}
+              className="absolute inset-0 bg-black/30 backdrop-blur-[2px]"
+            />
+
+            <motion.aside
+              key="mobile-more-drawer"
+              role="dialog"
+              aria-modal="true"
+              aria-label="更多功能"
+              initial={{ x: "100%" }}
+              animate={{ x: 0 }}
+              exit={{ x: "100%" }}
+              transition={{ type: "spring", stiffness: 390, damping: 36, mass: 0.78 }}
+              className="am-glass-sidebar absolute inset-y-0 right-0 flex w-[min(280px,82vw)] flex-col justify-between border-l px-4 pt-[calc(1rem+env(safe-area-inset-top))] pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-2xl"
+            >
+              <div className="no-scrollbar min-h-0 flex-1 space-y-5 overflow-y-auto pb-4">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <img
+                      src="https://bu.dusays.com/2025/12/28/695147de20c81.jpg"
+                      alt="VinylCard"
+                      className="h-6 w-6 shrink-0 rounded-md object-cover ring-1 ring-black/10 dark:ring-white/15"
+                    />
+                    <span
+                      style={{ fontFamily: "var(--font-display)" }}
+                      className="text-[17px] font-bold tracking-tight text-[#1D1D1F] dark:text-[#F5F5F7]"
+                    >
+                      更多功能
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="关闭更多菜单"
+                    onClick={() => setMobileMoreOpen(false)}
+                    className="am-glass-btn flex h-8 w-8 items-center justify-center rounded-full"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <div className="space-y-1">
+                  <div className="px-2.5 pb-1 text-[11px] font-semibold tracking-wider text-[#86868B] uppercase dark:text-[#8E8E93]">
+                    页面导航
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMoreOpen(false);
+                      setActiveTab("feedback");
+                    }}
+                    className={`flex h-10 w-full items-center gap-2.5 rounded-xl px-3 text-sm transition-colors ${
+                      activeTab === "feedback"
+                        ? "bg-black/[0.065] font-semibold text-[#1D1D1F] dark:bg-white/[0.1] dark:text-[#F5F5F7]"
+                        : "font-medium text-[#3A3A3C] hover:bg-black/[0.04] dark:text-[#D1D1D6] dark:hover:bg-white/[0.06]"
+                    }`}
+                  >
+                    <MessageSquare className="h-4 w-4 shrink-0 text-[#007AFF] dark:text-[#0A84FF]" />
+                    <span>意见反馈</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMoreOpen(false);
+                      setTutorialOpen(true);
+                    }}
+                    className="flex h-10 w-full items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-[#3A3A3C] transition-colors hover:bg-black/[0.04] dark:text-[#D1D1D6] dark:hover:bg-white/[0.06]"
+                  >
+                    <HelpCircle className="h-4 w-4 shrink-0 text-[#007AFF] dark:text-[#0A84FF]" />
+                    <span>操作教程</span>
+                  </button>
+                </div>
+
+                <div className="space-y-1 border-t border-black/[0.07] pt-4 dark:border-white/[0.08]">
+                  <div className="px-2.5 pb-1 text-[11px] font-semibold tracking-wider text-[#86868B] uppercase dark:text-[#8E8E93]">
+                    卡片与档案
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMoreOpen(false);
+                      handleOpenUploadModal();
+                    }}
+                    className="flex h-10 w-full items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-[#3A3A3C] transition-colors hover:bg-black/[0.04] dark:text-[#D1D1D6] dark:hover:bg-white/[0.06]"
+                  >
+                    <Upload className="h-4 w-4 shrink-0 text-[#6E6E73] dark:text-[#98989D]" />
+                    <span>上传卡片</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMoreOpen(false);
+                      handleLoadPreset("adventure");
+                    }}
+                    className="flex h-10 w-full items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-[#3A3A3C] transition-colors hover:bg-black/[0.04] dark:text-[#D1D1D6] dark:hover:bg-white/[0.06]"
+                  >
+                    <Disc3 className="h-4 w-4 shrink-0 text-[#6E6E73] dark:text-[#98989D]" />
+                    <span>载入示例卡片</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMoreOpen(false);
+                      handleLoadPreset("blank");
+                    }}
+                    className="flex h-10 w-full items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-[#3A3A3C] transition-colors hover:bg-black/[0.04] dark:text-[#D1D1D6] dark:hover:bg-white/[0.06]"
+                  >
+                    <FilePlus2 className="h-4 w-4 shrink-0 text-[#6E6E73] dark:text-[#98989D]" />
+                    <span>新建空白卡片</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMoreOpen(false);
+                      archiveFileInputRef.current?.click();
+                    }}
+                    className="flex h-10 w-full items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-[#3A3A3C] transition-colors hover:bg-black/[0.04] dark:text-[#D1D1D6] dark:hover:bg-white/[0.06]"
+                  >
+                    <FolderPlus className="h-4 w-4 shrink-0 text-[#6E6E73] dark:text-[#98989D]" />
+                    <span>导入档案文件</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMoreOpen(false);
+                      void handleExportSingleCardArchive(card);
+                    }}
+                    className="flex h-10 w-full items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-[#3A3A3C] transition-colors hover:bg-black/[0.04] dark:text-[#D1D1D6] dark:hover:bg-white/[0.06]"
+                  >
+                    <Download className="h-4 w-4 shrink-0 text-[#6E6E73] dark:text-[#98989D]" />
+                    <span>导出当前档案</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savedCards.length === 0}
+                    onClick={() => {
+                      setMobileMoreOpen(false);
+                      void handleExportAllCardsArchive();
+                    }}
+                    className="flex h-10 w-full items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-[#3A3A3C] transition-colors hover:bg-black/[0.04] disabled:opacity-45 dark:text-[#D1D1D6] dark:hover:bg-white/[0.06]"
+                  >
+                    <Download className="h-4 w-4 shrink-0 text-[#6E6E73] dark:text-[#98989D]" />
+                    <span>导出全部档案</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-2.5 border-t border-black/[0.07] pt-4 dark:border-white/[0.08]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMoreOpen(false);
+                    handleSaveToArchive();
+                  }}
+                  className="am-glass-btn-contrast flex h-10 w-full items-center justify-center gap-1.5 rounded-full px-4 text-sm font-semibold"
+                >
+                  {savedJustNow ? (
+                    <Check className="h-4 w-4" />
+                  ) : (
+                    <BookmarkPlus className="h-4 w-4" />
+                  )}
+                  <span>{savedJustNow ? "已保存至档案库" : "保存至档案库"}</span>
+                </button>
+              </div>
+            </motion.aside>
+          </div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

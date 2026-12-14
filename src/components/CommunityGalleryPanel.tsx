@@ -57,7 +57,9 @@ import {
 import { FluidSegmentedControl } from "./FluidSegmentedControl";
 import { GlassTextarea } from "./GlassTextarea";
 import {
+  DEFAULT_COVER_PLACEHOLDER_URL,
   formatBackArtistDisplay,
+  handleCoverImageError,
   resolveDisplayCoverUrl,
   VinylCard,
 } from "./VinylCard";
@@ -213,7 +215,7 @@ function scoreCommunityMatch(entry: CommunityCardEntry, rawQuery: string): numbe
 }
 
 const GRID_COLUMNS_CLASS: Record<CommunityColumnCount, string> = {
-  3: "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3",
+  3: "grid-cols-2 sm:grid-cols-2 lg:grid-cols-3",
   4: "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4",
   5: "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5",
   6: "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6",
@@ -707,8 +709,12 @@ export const CommunityGalleryPanel: React.FC<CommunityGalleryPanelProps> = ({
       />
       {detailEntry ? (() => {
         const previewDims = getEffectiveCardDimensions(detailEntry.card);
+        const maxStageWidthPx =
+          typeof window !== "undefined" && window.innerWidth < 1024
+            ? Math.max(240, window.innerWidth - 40)
+            : 400;
         const stageScale = Math.min(
-          400 / previewDims.widthPxPreview,
+          maxStageWidthPx / previewDims.widthPxPreview,
           490 / previewDims.frontHeightPxPreview,
           1.35
         );
@@ -772,7 +778,7 @@ export const CommunityGalleryPanel: React.FC<CommunityGalleryPanelProps> = ({
             initial={{ opacity: 0, y: 16, scale: 0.992 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-            className="relative z-10 flex flex-1 flex-col overflow-y-auto px-6 pt-6 pb-16 lg:h-full lg:overflow-hidden lg:px-9 lg:pt-7 lg:pb-0"
+            className="relative z-10 flex flex-1 flex-col overflow-y-auto px-4 pt-4 pb-16 sm:px-6 sm:pt-6 lg:h-full lg:overflow-hidden lg:px-9 lg:pt-7 lg:pb-0"
           >
             <div className="mx-auto flex w-full max-w-[1360px] flex-1 flex-col lg:min-h-0">
               {/* Detail Page Fixed Top Navigation & Actions */}
@@ -977,7 +983,7 @@ export const CommunityGalleryPanel: React.FC<CommunityGalleryPanelProps> = ({
               {/* Main Larger Two-Column Community Detail Stage: Left stays fixed, Right scrolls independently */}
               <div className="grid grid-cols-1 gap-6 pt-5 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(360px,460px)_minmax(0,1fr)] lg:overflow-hidden xl:grid-cols-[500px_minmax(0,1fr)]">
                 {/* Left Column: Enlarged Stationary Card Preview */}
-                <div className="am-glass-card no-scrollbar flex flex-col items-center rounded-3xl p-4 sm:p-5 lg:mb-6 lg:max-h-full lg:self-start lg:overflow-y-auto">
+                <div className="am-glass-card am-mobile-flat no-scrollbar flex flex-col items-center rounded-3xl p-4 max-lg:p-0 sm:p-5 lg:mb-6 lg:max-h-full lg:self-start lg:overflow-y-auto">
                   <div className="mb-3 flex w-full items-center justify-between gap-3">
                     <span className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
                       实体卡片实景预览
@@ -996,7 +1002,7 @@ export const CommunityGalleryPanel: React.FC<CommunityGalleryPanelProps> = ({
                     />
                   </div>
 
-                  <div className="flex min-h-[380px] w-full items-center justify-center rounded-2xl bg-black/[0.035] p-4 dark:bg-white/[0.04]">
+                  <div className="am-mobile-flat flex min-h-[300px] w-full items-center justify-center rounded-2xl bg-black/[0.035] p-4 max-lg:p-0 sm:min-h-[380px] dark:bg-white/[0.04]">
                     <div
                       className="relative shrink-0 overflow-hidden shadow-[0_12px_32px_rgba(0,0,0,0.16)] dark:shadow-[0_16px_40px_rgba(0,0,0,0.52)]"
                       style={{
@@ -1034,7 +1040,7 @@ export const CommunityGalleryPanel: React.FC<CommunityGalleryPanelProps> = ({
                 {/* Right Column: Complete Metadata + Community Supplementary Entries (Scrollable) */}
                 <div className="no-scrollbar min-w-0 space-y-5 pb-16 lg:h-full lg:overflow-y-auto lg:pr-1 lg:pb-20">
                   {/* Album Header & Uploader Attribution */}
-                  <div className="am-glass-card rounded-3xl p-5 sm:p-6">
+                  <div className="am-glass-card am-mobile-flat am-mobile-flat-divider rounded-3xl p-5 max-lg:px-0 max-lg:pt-5 max-lg:pb-0 sm:p-6">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="rounded-md bg-black/[0.06] px-2 py-0.5 font-mono text-[11px] font-bold text-[#1D1D1F] uppercase dark:bg-white/[0.1] dark:text-[#F5F5F7]">
                         {detailEntry.card.cardFormat === "cd" ? "CD" : "LP"}
@@ -1094,8 +1100,8 @@ export const CommunityGalleryPanel: React.FC<CommunityGalleryPanelProps> = ({
                   </div>
 
                   {/* Full Card Metadata Archive */}
-                  <div className="am-glass-card space-y-5 rounded-3xl p-5 sm:p-6">
-                    <div className="grid grid-cols-1 gap-3 rounded-2xl bg-black/[0.03] p-4 text-xs leading-relaxed text-[#3A3A3C] tabular-nums sm:grid-cols-2 dark:bg-white/[0.04] dark:text-[#D1D1D6]">
+                  <div className="am-glass-card am-mobile-flat am-mobile-flat-divider space-y-5 rounded-3xl p-5 max-lg:px-0 max-lg:pt-5 max-lg:pb-0 sm:p-6">
+                    <div className="am-mobile-flat grid grid-cols-1 gap-3 rounded-2xl bg-black/[0.03] p-4 text-xs leading-relaxed text-[#3A3A3C] tabular-nums max-lg:p-0 sm:grid-cols-2 dark:bg-white/[0.04] dark:text-[#D1D1D6]">
                       <div>
                         <span className="text-[#6E6E73] dark:text-[#98989D]">
                           首版发行：
@@ -1232,7 +1238,7 @@ export const CommunityGalleryPanel: React.FC<CommunityGalleryPanelProps> = ({
                   </div>
 
                   {/* Community Supplementary Entries Section */}
-                  <div className="am-glass-card space-y-4 rounded-3xl p-5 sm:p-6">
+                  <div className="am-glass-card am-mobile-flat am-mobile-flat-divider space-y-4 rounded-3xl p-5 max-lg:px-0 max-lg:pt-5 max-lg:pb-0 sm:p-6">
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="flex items-start gap-2.5">
                         <MessageSquarePlus className="mt-0.5 h-4 w-4 shrink-0 text-[#007AFF] dark:text-[#0A84FF]" />
@@ -1252,24 +1258,28 @@ export const CommunityGalleryPanel: React.FC<CommunityGalleryPanelProps> = ({
                       onSubmit={handleSubmitSupplement}
                       className="space-y-3 pt-1"
                     >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
                         <span className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
                           我要补充词条
                         </span>
-                        <FluidSegmentedControl<CommunitySupplementCategory>
-                          ariaLabel="选择补充词条分类"
-                          size="xs"
-                          shape="rounded"
-                          layout="auto"
-                          value={supplementCategory}
-                          onChange={setSupplementCategory}
-                          options={[
-                            { value: "tagline", label: "导语摘要" },
-                            { value: "editionInfo", label: "版本说明" },
-                            { value: "awards", label: "奖项/评价" },
-                            { value: "characteristics", label: "音乐特性" },
-                          ]}
-                        />
+                        <div className="no-scrollbar max-w-full overflow-x-auto pb-0.5">
+                          <div className="inline-flex min-w-max items-center">
+                            <FluidSegmentedControl<CommunitySupplementCategory>
+                              ariaLabel="选择补充词条分类"
+                              size="xs"
+                              shape="rounded"
+                              layout="auto"
+                              value={supplementCategory}
+                              onChange={setSupplementCategory}
+                              options={[
+                                { value: "tagline", label: "导语摘要" },
+                                { value: "editionInfo", label: "版本说明" },
+                                { value: "awards", label: "奖项/评价" },
+                                { value: "characteristics", label: "音乐特性" },
+                              ]}
+                            />
+                          </div>
+                        </div>
                       </div>
 
                       <GlassTextarea
@@ -1314,12 +1324,10 @@ export const CommunityGalleryPanel: React.FC<CommunityGalleryPanelProps> = ({
                     </form>
 
                     {/* Category Filter for Existing Supplements */}
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <FluidSegmentedControl<SupplementFilterTab>
+                    <div className="sm:hidden">
+                      <AppleGlassSelect<SupplementFilterTab>
                         ariaLabel="筛选补充词条分类"
-                        size="xs"
-                        shape="rounded"
-                        layout="auto"
+                        size="sm"
                         value={supplementFilter}
                         onChange={setSupplementFilter}
                         options={[
@@ -1344,7 +1352,42 @@ export const CommunityGalleryPanel: React.FC<CommunityGalleryPanelProps> = ({
                             label: `音乐特性 (${supplementCounts.characteristics})`,
                           },
                         ]}
+                        className="w-full"
                       />
+                    </div>
+                    <div className="no-scrollbar hidden max-w-full overflow-x-auto pb-0.5 sm:block">
+                      <div className="inline-flex min-w-max items-center">
+                        <FluidSegmentedControl<SupplementFilterTab>
+                          ariaLabel="筛选补充词条分类"
+                          size="xs"
+                          shape="rounded"
+                          layout="auto"
+                          value={supplementFilter}
+                          onChange={setSupplementFilter}
+                          options={[
+                            {
+                              value: "all",
+                              label: `全部 (${entrySupplements.length})`,
+                            },
+                            {
+                              value: "tagline",
+                              label: `导语摘要 (${supplementCounts.tagline})`,
+                            },
+                            {
+                              value: "editionInfo",
+                              label: `版本说明 (${supplementCounts.editionInfo})`,
+                            },
+                            {
+                              value: "awards",
+                              label: `奖项/评价 (${supplementCounts.awards})`,
+                            },
+                            {
+                              value: "characteristics",
+                              label: `音乐特性 (${supplementCounts.characteristics})`,
+                            },
+                          ]}
+                        />
+                      </div>
                     </div>
 
                     {/* Existing Supplements List */}
@@ -1378,7 +1421,7 @@ export const CommunityGalleryPanel: React.FC<CommunityGalleryPanelProps> = ({
                           return (
                             <div
                               key={supp.id}
-                              className="rounded-2xl border border-black/[0.07] bg-white/45 p-3.5 dark:border-white/[0.08] dark:bg-white/[0.04]"
+                              className="am-mobile-flat rounded-2xl border border-black/[0.07] bg-white/45 p-3.5 max-lg:px-0 max-lg:py-3 max-lg:border-b max-lg:border-black/[0.07] max-lg:dark:border-white/[0.09] dark:border-white/[0.08] dark:bg-white/[0.04]"
                             >
                               <div className="flex flex-wrap items-center justify-between gap-2">
                                 <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -1438,7 +1481,7 @@ export const CommunityGalleryPanel: React.FC<CommunityGalleryPanelProps> = ({
             savedScrollTopRef.current = e.currentTarget.scrollTop;
           }
         }}
-        className="no-scrollbar relative z-10 flex-1 overflow-y-auto px-6 pt-6 pb-20 lg:px-9 lg:pt-7 lg:pb-20"
+        className="no-scrollbar relative z-10 flex-1 overflow-y-auto px-4 pt-5 pb-20 sm:px-6 sm:pt-6 lg:px-9 lg:pt-7 lg:pb-20"
       >
         <div className="mx-auto w-full max-w-[1360px] space-y-5">
         {resolvedAuthorView ? (
@@ -1647,12 +1690,12 @@ export const CommunityGalleryPanel: React.FC<CommunityGalleryPanelProps> = ({
                             />
                           </div>
                         ) : (
-                          <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-[#EAE6DC] to-[#D6CFC2] p-4 text-center text-[#4F4A41] dark:from-[#2C2C30] dark:to-[#1F1F23] dark:text-[#D1D1D6]">
-                            <Disc3 className="mb-2 h-8 w-8 opacity-65" />
-                            <div className="line-clamp-1 text-xs font-semibold">
-                              {titleDisplay}
-                            </div>
-                          </div>
+                          <img
+                            src={DEFAULT_COVER_PLACEHOLDER_URL}
+                            alt={`${titleDisplay} - ${artistDisplay}`}
+                            onError={handleCoverImageError}
+                            className="h-full w-full object-cover"
+                          />
                         )}
 
                         <div className="absolute top-2.5 left-2.5 z-20 flex items-center gap-1.5">
@@ -1783,62 +1826,95 @@ export const CommunityGalleryPanel: React.FC<CommunityGalleryPanelProps> = ({
         </div>
 
         {/* Filter Bar + Top-Right Layout & View Mode Controls */}
-        <div className="flex flex-col gap-3 border-b border-black/[0.07] pb-4 dark:border-white/[0.08] xl:flex-row xl:items-center xl:justify-between">
-          <div className="flex flex-wrap items-center gap-2">
-            <AppleGlassSelect<string>
-              ariaLabel="按风格筛选"
-              size="sm"
-              value={genreFilter}
-              onChange={setGenreFilter}
-              options={genreOptions}
-              className="w-[152px]"
-            />
+        <div className="flex flex-col gap-2.5 border-b border-black/[0.07] pb-3.5 sm:gap-3 sm:pb-4 dark:border-white/[0.08] xl:flex-row xl:items-center xl:justify-between">
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+            <div className="grid w-full grid-cols-3 gap-2 sm:flex sm:w-auto sm:items-center">
+              <AppleGlassSelect<string>
+                ariaLabel="按风格筛选"
+                size="sm"
+                value={genreFilter}
+                onChange={setGenreFilter}
+                options={genreOptions}
+                className="w-full min-w-0 sm:w-[152px]"
+              />
 
-            <AppleGlassSelect<string>
-              ariaLabel="按发行地区筛选"
-              size="sm"
-              value={regionFilter}
-              onChange={setRegionFilter}
-              options={regionOptions}
-              className="w-[132px]"
-            />
+              <AppleGlassSelect<string>
+                ariaLabel="按发行地区筛选"
+                size="sm"
+                value={regionFilter}
+                onChange={setRegionFilter}
+                options={regionOptions}
+                className="w-full min-w-0 sm:w-[132px]"
+              />
 
-            <AppleGlassSelect<string>
-              ariaLabel="按发行年份筛选"
-              size="sm"
-              value={yearFilter}
-              onChange={setYearFilter}
-              options={yearOptions}
-              className="w-[116px]"
-            />
+              <AppleGlassSelect<string>
+                ariaLabel="按发行年份筛选"
+                size="sm"
+                value={yearFilter}
+                onChange={setYearFilter}
+                options={yearOptions}
+                className="w-full min-w-0 sm:w-[116px]"
+              />
+            </div>
 
-            <FluidSegmentedControl<CommunityFormatFilter>
-              ariaLabel="按发行介质筛选"
-              size="sm"
-              shape="rounded"
-              layout="auto"
-              value={formatFilter}
-              onChange={setFormatFilter}
-              options={[
-                { value: "all", label: "全部", title: "全部介质" },
-                { value: "lp", label: "LP" },
-                { value: "cd", label: "CD" },
-              ]}
-            />
+            <div className="flex w-full items-center justify-between gap-2 sm:w-auto sm:justify-start">
+              <div className="flex min-w-0 items-center gap-2">
+                <FluidSegmentedControl<CommunityFormatFilter>
+                  ariaLabel="按发行介质筛选"
+                  size="sm"
+                  shape="rounded"
+                  layout="auto"
+                  value={formatFilter}
+                  onChange={setFormatFilter}
+                  options={[
+                    { value: "all", label: "全部", title: "全部介质" },
+                    { value: "lp", label: "LP" },
+                    { value: "cd", label: "CD" },
+                  ]}
+                />
 
-            {hasActiveFilters && (
-              <button
-                type="button"
-                onClick={resetAllFilters}
-                className="am-glass-btn inline-flex h-8 items-center gap-1 rounded-xl px-2.5 text-xs font-medium text-[#6E6E73] hover:text-[#1D1D1F] dark:text-[#98989D] dark:hover:text-white whitespace-nowrap shrink-0"
-              >
-                <RotateCcw className="h-3 w-3" />
-                <span>重置</span>
-              </button>
-            )}
+                {hasActiveFilters && (
+                  <button
+                    type="button"
+                    onClick={resetAllFilters}
+                    className="am-glass-btn inline-flex h-8 items-center gap-1 rounded-xl px-2.5 text-xs font-medium text-[#6E6E73] hover:text-[#1D1D1F] dark:text-[#98989D] dark:hover:text-white whitespace-nowrap shrink-0"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    <span>重置</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="shrink-0 sm:hidden">
+                <FluidSegmentedControl<CommunityViewMode>
+                  ariaLabel="切换社区显示模式"
+                  size="sm"
+                  shape="rounded"
+                  layout="auto"
+                  value={viewMode}
+                  onChange={setViewMode}
+                  options={[
+                    {
+                      value: "grid",
+                      label: null,
+                      title: "方形专辑",
+                      ariaLabel: "方形专辑",
+                      icon: <LayoutGrid className="h-3.5 w-3.5 shrink-0" />,
+                    },
+                    {
+                      value: "list",
+                      label: null,
+                      title: "专辑条目",
+                      ariaLabel: "专辑条目",
+                      icon: <List className="h-3.5 w-3.5 shrink-0" />,
+                    },
+                  ]}
+                />
+              </div>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-end gap-2 shrink-0">
+          <div className="hidden flex-wrap items-center justify-end gap-2 shrink-0 sm:flex">
             <div
               className={`flex items-center gap-1.5 transition-opacity ${
                 viewMode === "list"
@@ -1958,12 +2034,12 @@ export const CommunityGalleryPanel: React.FC<CommunityGalleryPanelProps> = ({
                       />
                     </div>
                   ) : (
-                    <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-[#EAE6DC] to-[#D6CFC2] p-4 text-center text-[#4F4A41] dark:from-[#2C2C30] dark:to-[#1F1F23] dark:text-[#D1D1D6]">
-                      <Disc3 className="mb-2 h-8 w-8 opacity-65" />
-                      <div className="line-clamp-1 text-xs font-semibold">
-                        {titleDisplay}
-                      </div>
-                    </div>
+                    <img
+                      src={DEFAULT_COVER_PLACEHOLDER_URL}
+                      alt={`${titleDisplay} - ${artistDisplay}`}
+                      onError={handleCoverImageError}
+                      className="h-full w-full object-cover"
+                    />
                   )}
 
                   {/* Top-Left Hover Favorite & Admin Delete Buttons */}
@@ -2083,62 +2159,109 @@ export const CommunityGalleryPanel: React.FC<CommunityGalleryPanelProps> = ({
                       openEntryDetail(entry);
                     }
                   }}
-                  className="group flex cursor-pointer items-center gap-4 px-2 py-3.5 transition-colors hover:bg-black/[0.03] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#1D1D1F] dark:hover:bg-white/[0.04] dark:focus-visible:outline-white"
+                  className="group flex cursor-pointer flex-col gap-2.5 px-1.5 py-3 transition-colors hover:bg-black/[0.03] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#1D1D1F] sm:flex-row sm:items-center sm:gap-4 sm:px-2 sm:py-3.5 dark:hover:bg-white/[0.04] dark:focus-visible:outline-white"
                 >
-                  {/* Small Square Cover on Far Left */}
-                  <div className="h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-black/10 bg-[#ECE8DF] shadow-2xs dark:border-white/12 dark:bg-[#2C2C2E]">
-                    {coverSrc && !coverFailed ? (
-                      <ProgressiveCoverImage
-                        rawUrl={card.coverUrl}
-                        src={coverSrc}
-                        alt={titleDisplay}
-                        onError={() =>
-                          setBrokenCoverIds((prev) => ({
-                            ...prev,
-                            [entry.id]: true,
-                          }))
-                        }
-                      />
-                    ) : (
-                      <div className="flex h-full w-full items-center justify-center text-[#86868B] dark:text-[#636366]">
-                        <Disc3 className="h-5 w-5" />
+                  <div className="flex min-w-0 flex-1 items-center gap-3 sm:gap-4">
+                    {/* Small Square Cover on Far Left */}
+                    <div className="h-12 w-12 shrink-0 overflow-hidden rounded-xl border border-black/10 bg-[#ECE8DF] shadow-2xs sm:h-14 sm:w-14 dark:border-white/12 dark:bg-[#2C2C2E]">
+                      {coverSrc && !coverFailed ? (
+                        <ProgressiveCoverImage
+                          rawUrl={card.coverUrl}
+                          src={coverSrc}
+                          alt={titleDisplay}
+                          onError={() =>
+                            setBrokenCoverIds((prev) => ({
+                              ...prev,
+                              [entry.id]: true,
+                            }))
+                          }
+                        />
+                      ) : (
+                        <img
+                          src={DEFAULT_COVER_PLACEHOLDER_URL}
+                          alt={titleDisplay}
+                          onError={handleCoverImageError}
+                          className="h-full w-full object-cover"
+                        />
+                      )}
+                    </div>
+
+                    {/* Title, Artist, Year & Card Info */}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                        <span className="truncate text-[14.5px] font-semibold text-[#1D1D1F] sm:text-[15px] dark:text-[#F5F5F7]">
+                          {titleDisplay}
+                        </span>
+                        <span className="truncate text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
+                          {artistDisplay}
+                        </span>
                       </div>
-                    )}
+                      <div className="mt-1 hidden flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-[#6E6E73] tabular-nums sm:flex dark:text-[#98989D]">
+                        <span>{metaParts.join(" · ")}</span>
+                        {entry.authorName && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>上传者 {entry.authorName}</span>
+                            <UserTitleBadge
+                              tier={resolveUserTitleTier({
+                                titleTier: entry.authorTitleTier,
+                                authorId: entry.authorId,
+                                authorName: entry.authorName,
+                              })}
+                              size="xs"
+                            />
+                          </>
+                        )}
+                        <span aria-hidden="true">·</span>
+                        <span>{formatUploadDateTime(entry.publishedAt)}</span>
+                        {(supplementsByEntry[entry.id]?.length ?? 0) > 0 && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-medium text-[#007AFF] dark:text-[#0A84FF]">
+                              补充词条 {supplementsByEntry[entry.id]?.length}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                    </div>
                   </div>
 
-                  {/* Title, Artist, Year & Card Info */}
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                      <span className="truncate text-[15px] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
-                        {titleDisplay}
-                      </span>
-                      <span className="truncate text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
-                        {artistDisplay}
-                      </span>
-                    </div>
-                    <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-[#6E6E73] tabular-nums dark:text-[#98989D]">
-                      <span>{metaParts.join(" · ")}</span>
+                  {/* Mobile Metadata Below Cover (2 clean single lines, no wrapping/overflow) */}
+                  <div className="min-w-0 space-y-1 text-xs text-[#6E6E73] tabular-nums sm:hidden dark:text-[#98989D]">
+                    {metaParts.length > 0 && (
+                      <div className="truncate">{metaParts.join(" · ")}</div>
+                    )}
+                    <div className="flex min-w-0 flex-nowrap items-center gap-1.5 overflow-hidden">
                       {entry.authorName && (
                         <>
-                          <span aria-hidden="true">·</span>
-                          <span>上传者 {entry.authorName}</span>
-                          <UserTitleBadge
-                            tier={resolveUserTitleTier({
-                              titleTier: entry.authorTitleTier,
-                              authorId: entry.authorId,
-                              authorName: entry.authorName,
-                            })}
-                            size="xs"
-                          />
+                          <span className="min-w-0 truncate">
+                            上传者 {entry.authorName}
+                          </span>
+                          <span className="shrink-0">
+                            <UserTitleBadge
+                              tier={resolveUserTitleTier({
+                                titleTier: entry.authorTitleTier,
+                                authorId: entry.authorId,
+                                authorName: entry.authorName,
+                              })}
+                              size="xs"
+                            />
+                          </span>
+                          <span aria-hidden="true" className="shrink-0">
+                            ·
+                          </span>
                         </>
                       )}
-                      <span aria-hidden="true">·</span>
-                      <span>{formatUploadDateTime(entry.publishedAt)}</span>
+                      <span className="shrink-0 whitespace-nowrap">
+                        {formatUploadDateTime(entry.publishedAt)}
+                      </span>
                       {(supplementsByEntry[entry.id]?.length ?? 0) > 0 && (
                         <>
-                          <span aria-hidden="true">·</span>
-                          <span className="font-medium text-[#007AFF] dark:text-[#0A84FF]">
-                            补充词条 {supplementsByEntry[entry.id]?.length}
+                          <span aria-hidden="true" className="shrink-0">
+                            ·
+                          </span>
+                          <span className="shrink-0 whitespace-nowrap font-medium text-[#007AFF] dark:text-[#0A84FF]">
+                            词条 {supplementsByEntry[entry.id]?.length}
                           </span>
                         </>
                       )}
@@ -2147,7 +2270,7 @@ export const CommunityGalleryPanel: React.FC<CommunityGalleryPanelProps> = ({
 
                   {/* Row Actions */}
                   <div
-                    className="flex shrink-0 items-center gap-2"
+                    className="flex shrink-0 items-center justify-end gap-1.5 sm:gap-2"
                     onClick={(e) => e.stopPropagation()}
                   >
                     {isAdmin && (

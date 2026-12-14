@@ -112,33 +112,107 @@ interface TargetBox {
   height: number;
 }
 
+const MOBILE_TARGET_FALLBACKS: Record<string, string> = {
+  "sidebar-nav": "sidebar-nav-mobile",
+  "archive-actions": "archive-actions-mobile",
+};
+
+function findVisibleTargetElement(targetName: string): HTMLElement | null {
+  if (typeof document === "undefined") return null;
+  const candidateNames = MOBILE_TARGET_FALLBACKS[targetName]
+    ? [targetName, MOBILE_TARGET_FALLBACKS[targetName]]
+    : [targetName];
+
+  for (const name of candidateNames) {
+    const nodes = document.querySelectorAll<HTMLElement>(
+      `[data-tour="${name}"]`
+    );
+    for (const el of nodes) {
+      const r = el.getBoundingClientRect();
+      if (r.width > 4 && r.height > 4) {
+        return el;
+      }
+    }
+  }
+  return null;
+}
+
 function findVisibleTargetRect(targetName: string): TargetBox | null {
   if (typeof document === "undefined" || typeof window === "undefined") {
     return null;
   }
-  const nodes = document.querySelectorAll<HTMLElement>(
-    `[data-tour="${targetName}"]`
+  const el = findVisibleTargetElement(targetName);
+  if (!el) return null;
+  const r = el.getBoundingClientRect();
+  if (r.width <= 4 || r.height <= 4) return null;
+  const pad = 8;
+  const left = Math.max(6, Math.round(r.left - pad));
+  const top = Math.max(6, Math.round(r.top - pad));
+  const right = Math.min(window.innerWidth - 6, Math.round(r.right + pad));
+  const bottom = Math.min(
+    window.innerHeight - 6,
+    Math.round(r.bottom + pad)
   );
-  for (const el of nodes) {
-    const r = el.getBoundingClientRect();
-    if (r.width > 4 && r.height > 4) {
-      const pad = 8;
-      const left = Math.max(6, Math.round(r.left - pad));
-      const top = Math.max(6, Math.round(r.top - pad));
-      const right = Math.min(window.innerWidth - 6, Math.round(r.right + pad));
-      const bottom = Math.min(
-        window.innerHeight - 6,
-        Math.round(r.bottom + pad)
-      );
-      return {
-        left,
-        top,
-        width: Math.max(24, right - left),
-        height: Math.max(24, bottom - top),
-      };
-    }
+  if (bottom <= top || right <= left) return null;
+  return {
+    left,
+    top,
+    width: Math.max(24, right - left),
+    height: Math.max(24, bottom - top),
+  };
+}
+
+function scrollTourTargetIntoView(targetName: string): void {
+  if (typeof window === "undefined") return;
+  const el = findVisibleTargetElement(targetName);
+  if (!el) return;
+
+  const isMobile = window.innerWidth < 1024;
+  // Never scroll for fixed bottom nav bar itself
+  if (el.dataset.tour === "sidebar-nav-mobile") {
+    return;
   }
-  return null;
+
+  const rect = el.getBoundingClientRect();
+  const safeTop = isMobile ? 20 : 24;
+  const safeBottom = window.innerHeight - (isMobile ? 96 : 24);
+  const elHeight = rect.height;
+
+  // If tall container (like editor-pane on mobile), align its top near viewport top
+  if (elHeight > safeBottom - safeTop) {
+    if (Math.abs(rect.top - safeTop) > 36) {
+      el.scrollIntoView({ behavior: "smooth", block: "start" });
+      if (isMobile) {
+        window.setTimeout(() => {
+          window.scrollBy({ top: -16, behavior: "smooth" });
+        }, 40);
+      }
+    }
+    return;
+  }
+
+  if (rect.top < safeTop || rect.bottom > safeBottom) {
+    el.scrollIntoView({
+      behavior: "smooth",
+      block: isMobile ? "center" : "nearest",
+    });
+  }
+}
+
+function scrollAppToTop(): void {
+  if (typeof window === "undefined" || typeof document === "undefined") return;
+  window.scrollTo({ top: 0, behavior: "smooth" });
+  document.documentElement.scrollTop = 0;
+  document.body.scrollTop = 0;
+  document
+    .querySelectorAll<HTMLElement>(
+      '[data-tour="editor-pane"], main, .overflow-y-auto'
+    )
+    .forEach((container) => {
+      if (container.scrollTop > 0) {
+        container.scrollTo({ top: 0, behavior: "smooth" });
+      }
+    });
 }
 
 function buildEvenOddSpotlightPath(
@@ -212,6 +286,8 @@ export const OnboardingTourOverlay: React.FC<OnboardingTourOverlayProps> = ({
   const resolvedTargetBox =
     targetBox ?? (open ? findVisibleTargetRect(currentStep.target) : null);
 
+  const wasOpenRef = useRef(false);
+
   useEffect(() => {
     if (!open) {
       if (animRafRef.current !== null) {
@@ -219,8 +295,13 @@ export const OnboardingTourOverlay: React.FC<OnboardingTourOverlayProps> = ({
         animRafRef.current = null;
       }
       animRectRef.current = null;
+      if (wasOpenRef.current) {
+        wasOpenRef.current = false;
+        scrollAppToTop();
+      }
       return;
     }
+    wasOpenRef.current = true;
     if (currentStep?.ensureTab && onEnsureTab) {
       onEnsureTab(currentStep.ensureTab);
     }
@@ -272,16 +353,24 @@ export const OnboardingTourOverlay: React.FC<OnboardingTourOverlayProps> = ({
       });
     };
 
+    const scrollTimer = window.setTimeout(() => {
+      scrollTourTargetIntoView(currentStep.target);
+      measure();
+    }, 80);
+
     measure();
     const rafId = window.requestAnimationFrame(measure);
-    const t1 = window.setTimeout(measure, 60);
-    const t2 = window.setTimeout(measure, 180);
+    const t1 = window.setTimeout(measure, 180);
+    const t2 = window.setTimeout(measure, 360);
+    const t3 = window.setTimeout(measure, 580);
     window.addEventListener("resize", measure);
     window.addEventListener("scroll", measure, true);
     return () => {
+      window.clearTimeout(scrollTimer);
       window.cancelAnimationFrame(rafId);
       window.clearTimeout(t1);
       window.clearTimeout(t2);
+      window.clearTimeout(t3);
       window.removeEventListener("resize", measure);
       window.removeEventListener("scroll", measure, true);
     };
@@ -376,12 +465,14 @@ export const OnboardingTourOverlay: React.FC<OnboardingTourOverlayProps> = ({
   }, [open, resolvedTargetBox, viewport.w, viewport.h]);
 
   const layout = useMemo(() => {
-    const cardWidth = Math.min(340, viewport.w - 32);
+    const isMobile = viewport.w < 1024;
+    const cardWidth = Math.min(340, viewport.w - 24);
     const cardHeight = measuredCardHeight;
-    const gap = 46;
+    const gap = isMobile ? 28 : 46;
+    const bottomSafe = isMobile ? 88 : 16;
 
     let cardLeft = (viewport.w - cardWidth) / 2;
-    let cardTop = (viewport.h - cardHeight) / 2;
+    let cardTop = Math.max(16, (viewport.h - bottomSafe - cardHeight) / 2);
     let resolvedSide: "right" | "left" | "bottom" | "top" =
       currentStep.preferredPlacement;
 
@@ -390,10 +481,14 @@ export const OnboardingTourOverlay: React.FC<OnboardingTourOverlayProps> = ({
         viewport.w - (resolvedTargetBox.left + resolvedTargetBox.width);
       const spaceLeft = resolvedTargetBox.left;
       const spaceBottom =
-        viewport.h - (resolvedTargetBox.top + resolvedTargetBox.height);
+        viewport.h -
+        bottomSafe -
+        (resolvedTargetBox.top + resolvedTargetBox.height);
       const spaceTop = resolvedTargetBox.top;
 
-      if (
+      if (isMobile) {
+        resolvedSide = spaceBottom >= spaceTop ? "bottom" : "top";
+      } else if (
         resolvedSide === "right" &&
         spaceRight < cardWidth + gap + 16 &&
         spaceLeft >= cardWidth + gap + 16
@@ -427,7 +522,7 @@ export const OnboardingTourOverlay: React.FC<OnboardingTourOverlayProps> = ({
         cardTop = Math.max(
           16,
           Math.min(
-            viewport.h - cardHeight - 16,
+            viewport.h - cardHeight - bottomSafe,
             resolvedTargetBox.top +
               resolvedTargetBox.height / 2 -
               cardHeight / 2
@@ -438,7 +533,7 @@ export const OnboardingTourOverlay: React.FC<OnboardingTourOverlayProps> = ({
         cardTop = Math.max(
           16,
           Math.min(
-            viewport.h - cardHeight - 16,
+            viewport.h - cardHeight - bottomSafe,
             resolvedTargetBox.top +
               resolvedTargetBox.height / 2 -
               cardHeight / 2
@@ -446,29 +541,38 @@ export const OnboardingTourOverlay: React.FC<OnboardingTourOverlayProps> = ({
         );
       } else if (resolvedSide === "bottom") {
         cardLeft = Math.max(
-          16,
+          12,
           Math.min(
-            viewport.w - cardWidth - 16,
+            viewport.w - cardWidth - 12,
             resolvedTargetBox.left +
               resolvedTargetBox.width / 2 -
               cardWidth / 2
           )
         );
-        cardTop = Math.min(
-          viewport.h - cardHeight - 16,
-          resolvedTargetBox.top + resolvedTargetBox.height + gap
+        cardTop = Math.max(
+          12,
+          Math.min(
+            viewport.h - cardHeight - bottomSafe,
+            resolvedTargetBox.top + resolvedTargetBox.height + gap
+          )
         );
       } else {
         cardLeft = Math.max(
-          16,
+          12,
           Math.min(
-            viewport.w - cardWidth - 16,
+            viewport.w - cardWidth - 12,
             resolvedTargetBox.left +
               resolvedTargetBox.width / 2 -
               cardWidth / 2
           )
         );
-        cardTop = Math.max(16, resolvedTargetBox.top - cardHeight - gap);
+        cardTop = Math.max(
+          12,
+          Math.min(
+            viewport.h - cardHeight - bottomSafe,
+            resolvedTargetBox.top - cardHeight - gap
+          )
+        );
       }
     }
 

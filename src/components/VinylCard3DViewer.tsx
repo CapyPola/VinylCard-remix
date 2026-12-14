@@ -289,6 +289,10 @@ export const VinylCard3DViewer: React.FC<VinylCard3DViewerProps> = ({
     controls.minPolarAngle = 0.08;
     controls.maxPolarAngle = Math.PI - 0.08;
     controls.target.set(0, 0, 0);
+    controls.touches = {
+      ONE: THREE.TOUCH.ROTATE,
+      TWO: THREE.TOUCH.DOLLY_PAN,
+    };
 
     controls.addEventListener("start", () => {
       targetCameraPosRef.current = null;
@@ -706,9 +710,9 @@ useEffect(() => {
   }, [cameraCommand]);
 
   return (
-    <div className="relative h-full w-full overflow-hidden select-none">
+    <div className="relative h-full w-full touch-none overflow-hidden select-none">
       {/* Unobstructed Dedicated WebGL Viewport */}
-      <div ref={mountRef} className="h-full w-full cursor-grab active:cursor-grabbing" />
+      <div ref={mountRef} className="h-full w-full touch-none cursor-grab active:cursor-grabbing" />
 
       {loadingTextures && (
         <div className="am-glass-dropdown pointer-events-none absolute top-16 left-1/2 -translate-x-1/2 rounded-xl px-4 py-1.5 text-xs font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">

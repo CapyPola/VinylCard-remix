@@ -4,7 +4,6 @@ import { AnimatePresence, motion } from "motion/react";
 import {
   AlertCircle,
   Calendar as CalendarIcon,
-  CheckCircle2,
   ChevronLeft,
   ChevronRight,
 } from "lucide-react";
@@ -259,6 +258,8 @@ export const PurchaseDateField: React.FC<PurchaseDateFieldProps> = ({
   const [popoverPos, setPopoverPos] = useState<{
     top: number;
     left: number;
+    width: number;
+    maxHeight: number;
     openAbove: boolean;
   } | null>(null);
 
@@ -279,29 +280,46 @@ export const PurchaseDateField: React.FC<PurchaseDateFieldProps> = ({
     const rect = anchor.getBoundingClientRect();
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    const cardWidth = 286;
-    const estHeight = 326;
-    const margin = 10;
+    const margin = 12;
+    const bottomSafe = vw < 1024 ? 88 : 12;
+    const cardWidth = Math.min(286, Math.max(240, vw - margin * 2));
+    const measuredHeight =
+      popoverRef.current?.offsetHeight && popoverRef.current.offsetHeight > 120
+        ? popoverRef.current.offsetHeight
+        : 342;
+    const maxHeight = Math.max(240, vh - margin - bottomSafe);
+    const effectiveHeight = Math.min(measuredHeight, maxHeight);
 
     const left = Math.max(
       margin,
       Math.min(rect.right - cardWidth, vw - cardWidth - margin)
     );
-    const spaceBelow = vh - rect.bottom - margin - 6;
+    const spaceBelow = vh - bottomSafe - rect.bottom - 6;
     const spaceAbove = rect.top - margin - 6;
-    const openAbove = spaceBelow < estHeight && spaceAbove > spaceBelow;
-    const top = openAbove ? rect.top - 6 : rect.bottom + 6;
-    setPopoverPos({ top, left, openAbove });
+    const openAbove = spaceBelow < effectiveHeight && spaceAbove > spaceBelow;
+
+    let top: number;
+    if (openAbove) {
+      top = rect.top - 6 - effectiveHeight;
+    } else {
+      top = rect.bottom + 6;
+    }
+    const maxTop = Math.max(margin, vh - bottomSafe - effectiveHeight);
+    top = Math.max(margin, Math.min(top, maxTop));
+
+    setPopoverPos({ top, left, width: cardWidth, maxHeight, openAbove });
   };
 
   useLayoutEffect(() => {
     if (!calendarOpen) return;
     updatePopoverPosition();
-  }, [calendarOpen]);
+    const rafId = window.requestAnimationFrame(updatePopoverPosition);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [calendarOpen, pickerMode, viewYear, viewMonth]);
 
   useEffect(() => {
     if (!calendarOpen) return;
-    const handleMouseDown = (e: MouseEvent) => {
+    const handlePointerDown = (e: PointerEvent) => {
       const target = e.target as Node | null;
       if (!target) return;
       if (calendarBtnRef.current?.contains(target)) return;
@@ -313,12 +331,12 @@ export const PurchaseDateField: React.FC<PurchaseDateFieldProps> = ({
     };
     const handleReposition = () => updatePopoverPosition();
 
-    document.addEventListener("mousedown", handleMouseDown);
+    document.addEventListener("pointerdown", handlePointerDown);
     window.addEventListener("keydown", handleKeyDown);
     window.addEventListener("resize", handleReposition);
     window.addEventListener("scroll", handleReposition, true);
     return () => {
-      document.removeEventListener("mousedown", handleMouseDown);
+      document.removeEventListener("pointerdown", handlePointerDown);
       window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("resize", handleReposition);
       window.removeEventListener("scroll", handleReposition, true);
@@ -433,12 +451,6 @@ export const PurchaseDateField: React.FC<PurchaseDateFieldProps> = ({
         <span className="text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
           购买时间
         </span>
-        {validation.status === "valid" && (
-          <span className="inline-flex items-center gap-0.5 text-[10.5px] font-medium text-emerald-600 dark:text-emerald-400">
-            <CheckCircle2 className="h-3 w-3" />
-            <span>有效日期</span>
-          </span>
-        )}
         {showError && validation.message && (
           <span className="inline-flex items-center gap-0.5 text-[10.5px] font-medium text-[#FF3B30] dark:text-[#FF453A]">
             <AlertCircle className="h-3 w-3 shrink-0" />
@@ -474,7 +486,7 @@ export const PurchaseDateField: React.FC<PurchaseDateFieldProps> = ({
           onClick={() => setCalendarOpen((v) => !v)}
           className={`am-glass-btn flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-colors ${
             calendarOpen
-              ? "!border-[#007AFF]/50 !bg-[#007AFF]/12 text-[#007AFF] dark:!border-[#0A84FF]/55 dark:!bg-[#0A84FF]/20 dark:text-[#64D2FF]"
+              ? "!border-[#1D1D1F]/40 !bg-[#1D1D1F] !text-white dark:!border-white/50 dark:!bg-[#F5F5F7] dark:!text-[#1D1D1F]"
               : "text-[#3A3A3C] dark:text-[#D1D1D6]"
           }`}
         >
@@ -507,13 +519,14 @@ export const PurchaseDateField: React.FC<PurchaseDateFieldProps> = ({
                   position: "fixed",
                   top: popoverPos.top,
                   left: popoverPos.left,
-                  width: 286,
-                  transform: popoverPos.openAbove ? "translateY(-100%)" : undefined,
+                  width: popoverPos.width,
+                  maxHeight: popoverPos.maxHeight,
+                  overflowY: "auto",
                   zIndex: 9995,
                   backdropFilter: "blur(60px) saturate(220%)",
                   WebkitBackdropFilter: "blur(60px) saturate(220%)",
                 }}
-                className="am-glass-dropdown rounded-2xl p-3 shadow-2xl select-none"
+                className="am-glass-dropdown no-scrollbar rounded-2xl p-3 shadow-2xl select-none"
               >
                 {/* Header Navigation */}
                 <div className="mb-2.5 flex items-center justify-between gap-1">
@@ -534,7 +547,7 @@ export const PurchaseDateField: React.FC<PurchaseDateFieldProps> = ({
                       }
                       className={`rounded-lg px-2 py-1 text-xs font-semibold transition-colors ${
                         pickerMode === "year"
-                          ? "bg-[#007AFF]/14 text-[#007AFF] dark:bg-[#0A84FF]/22 dark:text-[#64D2FF]"
+                          ? "bg-[#1D1D1F] text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
                           : "text-[#1D1D1F] hover:bg-black/[0.06] dark:text-[#F5F5F7] dark:hover:bg-white/[0.1]"
                       }`}
                     >
@@ -549,7 +562,7 @@ export const PurchaseDateField: React.FC<PurchaseDateFieldProps> = ({
                       }
                       className={`rounded-lg px-2 py-1 text-xs font-semibold transition-colors ${
                         pickerMode === "month"
-                          ? "bg-[#007AFF]/14 text-[#007AFF] dark:bg-[#0A84FF]/22 dark:text-[#64D2FF]"
+                          ? "bg-[#1D1D1F] text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
                           : "text-[#1D1D1F] hover:bg-black/[0.06] dark:text-[#F5F5F7] dark:hover:bg-white/[0.1]"
                       }`}
                     >
@@ -586,7 +599,7 @@ export const PurchaseDateField: React.FC<PurchaseDateFieldProps> = ({
                             }}
                             className={`rounded-xl py-2 text-xs font-medium tabular-nums transition-colors disabled:opacity-30 ${
                               isSelected
-                                ? "bg-[#007AFF] font-semibold text-white dark:bg-[#0A84FF]"
+                                ? "bg-[#1D1D1F] font-semibold text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
                                 : isCurrentView
                                   ? "bg-black/[0.08] font-semibold text-[#1D1D1F] dark:bg-white/[0.15] dark:text-white"
                                   : "text-[#1D1D1F] hover:bg-black/[0.06] dark:text-[#E5E5EA] dark:hover:bg-white/[0.1]"
@@ -619,7 +632,7 @@ export const PurchaseDateField: React.FC<PurchaseDateFieldProps> = ({
                           }}
                           className={`rounded-xl py-2 text-xs font-medium transition-colors ${
                             isSelected
-                              ? "bg-[#007AFF] font-semibold text-white dark:bg-[#0A84FF]"
+                              ? "bg-[#1D1D1F] font-semibold text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
                               : isCurrentView
                                 ? "bg-black/[0.08] font-semibold text-[#1D1D1F] dark:bg-white/[0.15] dark:text-white"
                                 : "text-[#1D1D1F] hover:bg-black/[0.06] dark:text-[#E5E5EA] dark:hover:bg-white/[0.1]"
@@ -666,9 +679,9 @@ export const PurchaseDateField: React.FC<PurchaseDateFieldProps> = ({
                             }}
                             className={`flex h-8 w-full items-center justify-center rounded-lg text-xs tabular-nums transition-colors ${
                               isSelected
-                                ? "bg-[#007AFF] font-semibold text-white dark:bg-[#0A84FF]"
+                                ? "bg-[#1D1D1F] font-semibold text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
                                 : isToday
-                                  ? "ring-1 ring-[#007AFF]/60 font-semibold text-[#007AFF] hover:bg-[#007AFF]/10 dark:ring-[#0A84FF]/60 dark:text-[#64D2FF]"
+                                  ? "ring-1 ring-[#1D1D1F]/45 font-semibold text-[#1D1D1F] hover:bg-black/[0.06] dark:ring-white/45 dark:text-[#F5F5F7] dark:hover:bg-white/[0.1]"
                                   : cell.inCurrentMonth
                                     ? "font-medium text-[#1D1D1F] hover:bg-black/[0.07] dark:text-[#F5F5F7] dark:hover:bg-white/[0.1]"
                                     : "text-[#AEAEB2] hover:bg-black/[0.04] dark:text-[#636366] dark:hover:bg-white/[0.06]"
@@ -690,7 +703,7 @@ export const PurchaseDateField: React.FC<PurchaseDateFieldProps> = ({
                       onChange(formatDateYmd(todayYear, todayMonth, todayDay));
                       setCalendarOpen(false);
                     }}
-                    className="rounded-lg px-2 py-1 text-[11px] font-medium text-[#007AFF] hover:bg-[#007AFF]/10 dark:text-[#64D2FF] dark:hover:bg-[#0A84FF]/15"
+                    className="rounded-lg px-2 py-1 text-[11px] font-medium text-[#1D1D1F] hover:bg-black/[0.06] dark:text-[#F5F5F7] dark:hover:bg-white/[0.1]"
                   >
                     今天 ({formatDateYmd(todayYear, todayMonth, todayDay)})
                   </button>

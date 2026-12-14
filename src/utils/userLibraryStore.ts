@@ -1,5 +1,5 @@
 import type { CommunityCardEntry } from "../data/communityCards";
-import type { VinylCardData } from "../types/card";
+import { stripCardForCommunity, type VinylCardData } from "../types/card";
 import type {
   CommunitySupplementEntry,
   FavoriteCommunityEntry,
@@ -106,23 +106,49 @@ function sanitizeState(raw: unknown): UserLibraryStoreState {
     }
   }
 
+  const rawFavorites =
+    obj.favoritesByUser && typeof obj.favoritesByUser === "object"
+      ? obj.favoritesByUser
+      : {};
+  const cleanedFavorites: Record<string, FavoriteCommunityEntry[]> = {};
+  for (const [uid, list] of Object.entries(rawFavorites)) {
+    if (Array.isArray(list)) {
+      cleanedFavorites[uid] = list.map((fav) => ({
+        ...fav,
+        card: fav.card ? stripCardForCommunity(fav.card) : fav.card,
+      }));
+    }
+  }
+
   return {
     creationsByUser:
       obj.creationsByUser && typeof obj.creationsByUser === "object"
         ? obj.creationsByUser
         : {},
-    favoritesByUser:
-      obj.favoritesByUser && typeof obj.favoritesByUser === "object"
-        ? obj.favoritesByUser
-        : {},
+    favoritesByUser: cleanedFavorites,
     communityUploads: Array.isArray(obj.communityUploads)
-      ? obj.communityUploads.map(stripLegacyUploadAvatar)
+      ? obj.communityUploads.map((entry) => {
+          const cleaned = stripLegacyUploadAvatar(entry);
+          return {
+            ...cleaned,
+            card: cleaned.card ? stripCardForCommunity(cleaned.card) : cleaned.card,
+          };
+        })
       : [],
     deletedCommunityIds: Array.isArray(obj.deletedCommunityIds)
       ? obj.deletedCommunityIds.filter((id): id is string => typeof id === "string")
       : [],
     communitySupplementsByEntry: cleanedSupplements,
-    notifications: Array.isArray(obj.notifications) ? obj.notifications : [],
+    notifications: Array.isArray(obj.notifications)
+      ? obj.notifications.map((msg) =>
+          msg.relatedCardSnapshot
+            ? {
+                ...msg,
+                relatedCardSnapshot: stripCardForCommunity(msg.relatedCardSnapshot),
+              }
+            : msg
+        )
+      : [],
     updatedAt: typeof obj.updatedAt === "number" ? obj.updatedAt : Date.now(),
   };
 }

@@ -1,6 +1,6 @@
 import React, { useRef, useState } from "react";
 import { Link2, Trash2, Upload } from "lucide-react";
-import { resolveDisplayCoverUrl } from "./VinylCard";
+import { handleCoverImageError, resolveCoverWithFallback } from "./VinylCard";
 
 interface CoverUploadPanelProps {
   currentCoverUrl: string;
@@ -193,9 +193,10 @@ export const CoverUploadPanel: React.FC<CoverUploadPanelProps> = ({
               <div className="flex min-w-0 items-center gap-3">
                 <div className="h-14 w-14 shrink-0 overflow-hidden rounded-lg border border-black/10 bg-[#F2F2F7] shadow-sm dark:border-white/15 dark:bg-[#2C2C2E]">
                   <img
-                    src={resolveDisplayCoverUrl(currentCoverUrl)}
-                    alt="Current cover preview"
+                    src={resolveCoverWithFallback(currentCoverUrl)}
+                    alt="当前封面预览"
                     referrerPolicy="no-referrer"
+                    onError={handleCoverImageError}
                     className="h-full w-full object-cover"
                   />
                 </div>
@@ -234,9 +235,10 @@ export const CoverUploadPanel: React.FC<CoverUploadPanelProps> = ({
               </div>
               <div className="h-32 w-32 overflow-hidden rounded-xl border border-black/10 bg-[#F2F2F7] shadow-md dark:border-white/15 dark:bg-[#2C2C2E]">
                 <img
-                  src={resolveDisplayCoverUrl(currentCoverUrl)}
-                  alt="Current cover preview"
+                  src={resolveCoverWithFallback(currentCoverUrl)}
+                  alt="当前封面预览"
                   referrerPolicy="no-referrer"
+                  onError={handleCoverImageError}
                   className="h-full w-full object-cover"
                 />
               </div>

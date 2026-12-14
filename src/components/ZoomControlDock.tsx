@@ -132,7 +132,7 @@ export const ZoomControlDock: React.FC<ZoomControlDockProps> = ({
       <div
         ref={dockWrapRef}
         data-zoom-toolbar="true"
-        className={`absolute inset-x-0 bottom-5 z-30 mx-auto w-[min(840px,94vw)] transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+        className={`absolute inset-x-0 bottom-[calc(0.875rem+env(safe-area-inset-bottom))] z-30 mx-auto w-[min(840px,94vw)] transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] sm:bottom-5 ${
           dockCollapsed ? "pointer-events-none translate-y-[calc(100%+28px)]" : "pointer-events-auto"
         }`}
       >
@@ -248,12 +248,12 @@ export const ZoomControlDock: React.FC<ZoomControlDockProps> = ({
 
         <div
           ref={dockBarRef}
-          className={`relative z-10 flex flex-wrap items-center justify-between gap-2.5 rounded-2xl px-4 py-2.5 ${
+          className={`relative z-10 flex flex-wrap items-center justify-between gap-2 rounded-2xl px-3 py-2 sm:gap-2.5 sm:px-4 sm:py-2.5 ${
             dockShape ? "bg-transparent" : "am-glass-dropdown"
           }`}
         >
           {/* Mode Switch & Camera Angle Presets */}
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="no-scrollbar flex max-w-full flex-nowrap items-center gap-2 overflow-x-auto sm:flex-wrap">
             <FluidSegmentedControl
               ariaLabel="查看模式切换"
               shape="rounded"
@@ -267,11 +267,11 @@ export const ZoomControlDock: React.FC<ZoomControlDockProps> = ({
               ]}
             />
 
-            <div className="mx-0.5 h-4 w-px bg-black/[0.1] dark:bg-white/[0.14]" />
+            <div className="mx-0.5 h-4 w-px shrink-0 bg-black/[0.1] dark:bg-white/[0.14]" />
 
             <div
               aria-disabled={is2d}
-              className={`transition-all duration-200 ${
+              className={`shrink-0 transition-all duration-200 ${
                 is2d ? "pointer-events-none select-none opacity-40 grayscale" : "opacity-100"
               }`}
             >
@@ -296,7 +296,7 @@ export const ZoomControlDock: React.FC<ZoomControlDockProps> = ({
           {/* Fold Angle Slider + Quick Fold/Unfold Reset */}
           <div
             aria-disabled={is2d}
-            className={`flex flex-wrap items-center gap-2.5 transition-all duration-200 ${
+            className={`flex w-full flex-wrap items-center justify-between gap-2 transition-all duration-200 sm:w-auto sm:justify-start sm:gap-2.5 ${
               is2d ? "pointer-events-none select-none opacity-40 grayscale" : "opacity-100"
             }`}
           >
@@ -342,7 +342,7 @@ export const ZoomControlDock: React.FC<ZoomControlDockProps> = ({
       {dockCollapsed && (
         <div
           data-zoom-toolbar="true"
-          className="pointer-events-auto absolute inset-x-0 bottom-5 z-30 mx-auto flex justify-center"
+          className="pointer-events-auto absolute inset-x-0 bottom-[calc(0.875rem+env(safe-area-inset-bottom))] z-30 mx-auto flex justify-center sm:bottom-5"
         >
           <button
             type="button"

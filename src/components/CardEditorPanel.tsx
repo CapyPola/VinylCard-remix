@@ -207,6 +207,7 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
   const [resolvingTracks, setResolvingTracks] = useState(false);
   const [trackLinkError, setTrackLinkError] = useState<string | null>(null);
   const [bulkTracksMode, setBulkTracksMode] = useState(false);
+  const [moreAlbumUrl, setMoreAlbumUrl] = useState("");
   const [resolvingAlbumUrl, setResolvingAlbumUrl] = useState(false);
 
   // Collapsible section open/closed states
@@ -947,29 +948,29 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
             <div className="am-glass-input-group w-full">
               <input
                 type="text"
+                value={moreAlbumUrl}
+                onChange={(e) => setMoreAlbumUrl(e.target.value)}
                 placeholder="粘贴图片链接或 Apple Music / Spotify 专辑链接自动提取封面"
                 className="h-full min-w-0 flex-1 border-0 bg-transparent px-3 text-xs text-[#1D1D1F] outline-none placeholder:text-[#86868B] dark:text-[#F5F5F7] dark:placeholder:text-[#636366]"
                 onKeyDown={async (e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();
-                    const inputEl = e.currentTarget;
-                    const val = inputEl.value.trim();
+                    const val = moreAlbumUrl.trim();
                     const nextIdx = findNextEmptyMoreAlbumSlot();
                     if (!val || nextIdx === -1) return;
-                    inputEl.value = "";
+                    setMoreAlbumUrl("");
                     await handleResolveAlbumUrlToSlot(val, nextIdx);
                   }
                 }}
               />
               <button
                 type="button"
-                disabled={resolvingAlbumUrl || filledMoreAlbumsCount >= 8}
-                onClick={async (e) => {
-                  const input = e.currentTarget.previousElementSibling as HTMLInputElement;
-                  const val = input?.value.trim() ?? "";
+                disabled={resolvingAlbumUrl || filledMoreAlbumsCount >= 8 || !moreAlbumUrl.trim()}
+                onClick={async () => {
+                  const val = moreAlbumUrl.trim();
                   const nextIdx = findNextEmptyMoreAlbumSlot();
                   if (val && nextIdx !== -1) {
-                    input.value = "";
+                    setMoreAlbumUrl("");
                     await handleResolveAlbumUrlToSlot(val, nextIdx);
                   }
                 }}
@@ -1562,11 +1563,12 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
         <CollapsibleSection isOpen={!collapsed["printSettings"]}>
         <div className="space-y-4">
           <div className="space-y-2">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-col items-start gap-2 sm:flex-row sm:items-center sm:justify-between">
               <span className="text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
-                顶部色彩条（自定义纯色或取自封面）
+                顶部色彩条
+                <span className="hidden sm:inline">（自定义纯色或取自封面）</span>
               </span>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <label className="relative flex cursor-pointer items-center gap-1.5">
                   <span
                     className="h-3.5 w-3.5 shrink-0 rounded-full border border-black/15 dark:border-white/25"
@@ -1941,12 +1943,19 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
             </div>
           ) : (
             <div className="space-y-2.5">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
-                  翻折处厚度预设（适配多张 LP 外盒，0mm 为标准对折）
+                  翻折处厚度预设
+                  <span className="hidden sm:inline">（适配多张 LP 外盒，0mm 为标准对折）</span>
                 </span>
-                <span className="font-mono text-xs font-semibold text-[#1D1D1F] tabular-nums dark:text-[#F5F5F7]">
-                  {lpSpineMm === 0 ? "0 mm（对折）" : `${lpSpineMm} mm`}
+                <span className="shrink-0 font-mono text-xs font-semibold text-[#1D1D1F] tabular-nums dark:text-[#F5F5F7]">
+                  {lpSpineMm === 0 ? (
+                    <>
+                      0 mm<span className="hidden sm:inline">（对折）</span>
+                    </>
+                  ) : (
+                    `${lpSpineMm} mm`
+                  )}
                 </span>
               </div>
               <FluidSegmentedControl

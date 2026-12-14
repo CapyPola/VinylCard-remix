@@ -182,7 +182,7 @@ export const UploadCardModal: React.FC<UploadCardModalProps> = ({
                   <p className="mt-0.5 truncate text-[11px] text-[#6E6E73] dark:text-[#98989D]">
                     {duplicateMatches
                       ? "该卡片的专辑编号与社区已有唱片重合，继续上传将进入管理员审核"
-                      : `从「我的制作」中选择卡片公开分享 · 署名：${authorNickname}`}
+                      : `署名：${authorNickname} · 不同步购买信息、成色与更多专辑图片`}
                   </p>
                 </div>
                 <button

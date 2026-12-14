@@ -1217,3 +1217,23 @@ export const BLANK_CD_CARD: VinylCardData = {
   showCropMarks: false,
   updatedAt: Date.now(),
 };
+
+/**
+ * Strips per-user private fields (purchase details & condition grade) and
+ * heavy image arrays (more albums) before storing or displaying a card in
+ * the shared community gallery or moderation queue.
+ */
+export function stripCardForCommunity(card: VinylCardData): VinylCardData {
+  return {
+    ...card,
+    purchaseChannel: "",
+    purchaseDate: "",
+    purchasePrice: "",
+    recordGrade: "",
+    cdMoreAlbums: [],
+    lpMoreAlbums: [],
+    communityFieldSelections: undefined,
+    communitySourceId: undefined,
+  };
+}
+

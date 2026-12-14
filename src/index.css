@@ -141,6 +141,25 @@ html.dark .am-glass-card {
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.24);
 }
 
+@media (max-width: 1023px) {
+  .am-mobile-flat {
+    background: transparent !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+
+  .am-mobile-flat-divider {
+    border-top: 1px solid rgba(0, 0, 0, 0.08) !important;
+  }
+
+  html.dark .am-mobile-flat-divider {
+    border-top: 1px solid rgba(255, 255, 255, 0.1) !important;
+  }
+}
+
 /* Theme-matched Empty / Placeholder Card with uniform 4-sided 1px border */
 .am-glass-empty {
   @apply backdrop-blur-[28px] backdrop-saturate-[190%];

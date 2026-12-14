@@ -21,6 +21,7 @@ import {
   List,
   Lock,
   LogIn,
+  Pencil,
   Search,
   Square,
   Trash2,
@@ -46,7 +47,12 @@ import {
 } from "./AppleGlassSelect";
 import { FluidSegmentedControl } from "./FluidSegmentedControl";
 import { UserTitleBadge } from "./UserTitleBadge";
-import { formatBackArtistDisplay, resolveDisplayCoverUrl } from "./VinylCard";
+import {
+  DEFAULT_COVER_PLACEHOLDER_URL,
+  formatBackArtistDisplay,
+  handleCoverImageError,
+  resolveDisplayCoverUrl,
+} from "./VinylCard";
 
 export type MyCardsSection = "local" | "creations" | "uploads" | "favorites";
 type ArchiveViewMode = "grid" | "list";
@@ -54,7 +60,7 @@ type ArchiveColumnCount = 3 | 4 | 5 | 6;
 type UploadStatusFilter = "all" | UploadReviewStatus;
 
 const GRID_COLUMNS_CLASS: Record<ArchiveColumnCount, string> = {
-  3: "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3",
+  3: "grid-cols-2 sm:grid-cols-2 lg:grid-cols-3",
   4: "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4",
   5: "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5",
   6: "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6",
@@ -711,9 +717,9 @@ export const SavedArchivePanel: React.FC<SavedArchivePanelProps> = ({
       />
       <div
         ref={scrollContainerRef}
-        className="no-scrollbar relative z-10 flex-1 overflow-y-auto px-6 pt-6 pb-24 lg:px-9 lg:pt-7 lg:pb-24"
+        className="no-scrollbar relative z-10 flex-1 overflow-y-auto px-4 pt-5 pb-24 sm:px-6 sm:pt-6 lg:px-9 lg:pt-7 lg:pb-24"
       >
-        <div className="mx-auto w-full max-w-[1360px] space-y-5">
+        <div className="mx-auto w-full max-w-[1360px] space-y-4 sm:space-y-5">
           {/* Header Row */}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -728,7 +734,7 @@ export const SavedArchivePanel: React.FC<SavedArchivePanelProps> = ({
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="hidden flex-wrap items-center gap-2 shrink-0 lg:flex">
               <input
                 ref={fileInputRef}
                 type="file"
@@ -828,42 +834,86 @@ export const SavedArchivePanel: React.FC<SavedArchivePanelProps> = ({
             </div>
           </div>
 
-          {/* 4-Category Segmented Navigation */}
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <FluidSegmentedControl<MyCardsSection>
-              ariaLabel="我的卡片分类导航"
-              size="md"
-              shape="rounded"
-              layout="auto"
-              value={activeSection}
-              onChange={handleSectionChange}
-              options={sectionOptions}
-            />
+          {/* Mobile Search Bar (Top Position, Swapped with Category Controls) */}
+          {!isGuestLockedSection && (
+            <div className="relative w-full sm:hidden">
+              <Search className="pointer-events-none absolute top-1/2 left-3.5 h-3.5 w-3.5 -translate-y-1/2 text-[#6E6E73] dark:text-[#98989D]" />
+              <input
+                type="text"
+                aria-label="搜索卡片"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="搜索专辑名、艺人、流派、厂牌或编目编号..."
+                className="am-glass-input w-full rounded-xl py-2 pr-8 pl-9 text-xs placeholder:text-[#86868B] dark:placeholder:text-[#636366]"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  aria-label="清空搜索"
+                  onClick={() => setSearchQuery("")}
+                  className="absolute top-1/2 right-2 -translate-y-1/2 rounded-full p-1 text-[#86868B] hover:text-[#1D1D1F] dark:text-[#98989D] dark:hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* 4-Category Navigation (Dropdown on Mobile, Segmented Control on Desktop) */}
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
+            <div className="sm:hidden">
+              <AppleGlassSelect<MyCardsSection>
+                ariaLabel="我的卡片分类导航"
+                size="sm"
+                value={activeSection}
+                onChange={handleSectionChange}
+                options={sectionOptions}
+                className="w-full"
+              />
+            </div>
+
+            <div className="no-scrollbar hidden max-w-full overflow-x-auto pb-0.5 sm:block">
+              <div className="inline-flex min-w-max items-center">
+                <FluidSegmentedControl<MyCardsSection>
+                  ariaLabel="我的卡片分类导航"
+                  size="md"
+                  shape="rounded"
+                  layout="auto"
+                  value={activeSection}
+                  onChange={handleSectionChange}
+                  options={sectionOptions}
+                />
+              </div>
+            </div>
 
             {activeSection === "uploads" && currentUser && (
-              <FluidSegmentedControl<UploadStatusFilter>
-                ariaLabel="按审核状态筛选我的上传"
-                size="sm"
-                shape="rounded"
-                layout="auto"
-                value={uploadStatusFilter}
-                onChange={setUploadStatusFilter}
-                options={[
-                  { value: "all", label: `全部 (${userUploads.length})` },
-                  {
-                    value: "approved",
-                    label: `已通过审核 (${uploadStatusCounts.approved})`,
-                  },
-                  {
-                    value: "pending",
-                    label: `审核中 (${uploadStatusCounts.pending})`,
-                  },
-                  {
-                    value: "rejected",
-                    label: `被驳回 (${uploadStatusCounts.rejected})`,
-                  },
-                ]}
-              />
+              <div className="no-scrollbar max-w-full overflow-x-auto pb-0.5">
+                <div className="inline-flex min-w-max items-center">
+                  <FluidSegmentedControl<UploadStatusFilter>
+                    ariaLabel="按审核状态筛选我的上传"
+                    size="sm"
+                    shape="rounded"
+                    layout="auto"
+                    value={uploadStatusFilter}
+                    onChange={setUploadStatusFilter}
+                    options={[
+                      { value: "all", label: `全部 (${userUploads.length})` },
+                      {
+                        value: "approved",
+                        label: `已通过审核 (${uploadStatusCounts.approved})`,
+                      },
+                      {
+                        value: "pending",
+                        label: `审核中 (${uploadStatusCounts.pending})`,
+                      },
+                      {
+                        value: "rejected",
+                        label: `被驳回 (${uploadStatusCounts.rejected})`,
+                      },
+                    ]}
+                  />
+                </div>
+              </div>
             )}
           </div>
 
@@ -888,9 +938,9 @@ export const SavedArchivePanel: React.FC<SavedArchivePanelProps> = ({
           ) : (
             <>
               {/* Search & Filter Bar matching CommunityGalleryPanel + Batch Mode Toggle */}
-              <div className="flex flex-col gap-3 border-b border-black/[0.07] pb-4 xl:flex-row xl:items-center xl:justify-between dark:border-white/[0.08]">
-                <div className="flex flex-1 flex-wrap items-center gap-2.5">
-                  <div className="relative min-w-[220px] flex-1 max-w-md">
+              <div className="flex flex-col gap-2.5 border-b border-black/[0.07] pb-3.5 sm:gap-3 sm:pb-4 xl:flex-row xl:items-center xl:justify-between dark:border-white/[0.08]">
+                <div className="flex flex-1 flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center">
+                  <div className="relative hidden w-full sm:block sm:min-w-[220px] sm:flex-1 sm:max-w-md">
                     <Search className="pointer-events-none absolute top-1/2 left-3.5 h-3.5 w-3.5 -translate-y-1/2 text-[#6E6E73] dark:text-[#98989D]" />
                     <input
                       type="text"
@@ -912,23 +962,54 @@ export const SavedArchivePanel: React.FC<SavedArchivePanelProps> = ({
                     )}
                   </div>
 
-                  <FluidSegmentedControl<"all" | "cd" | "lp">
-                    ariaLabel="按制式筛选"
-                    size="sm"
-                    shape="rounded"
-                    layout="auto"
-                    value={filterCategory}
-                    onChange={setFilterCategory}
-                    options={[
-                      { value: "all", label: `全部 (${activeItems.length})` },
-                      { value: "cd", label: `CD (${cdCount})` },
-                      { value: "lp", label: `LP (${lpCount})` },
-                    ]}
-                  />
+                  <div className="flex items-center justify-between gap-2 sm:justify-start">
+                    <div className="no-scrollbar min-w-0 overflow-x-auto">
+                      <FluidSegmentedControl<"all" | "cd" | "lp">
+                        ariaLabel="按制式筛选"
+                        size="sm"
+                        shape="rounded"
+                        layout="auto"
+                        value={filterCategory}
+                        onChange={setFilterCategory}
+                        options={[
+                          { value: "all", label: `全部 (${activeItems.length})` },
+                          { value: "cd", label: `CD (${cdCount})` },
+                          { value: "lp", label: `LP (${lpCount})` },
+                        ]}
+                      />
+                    </div>
+
+                    <div className="shrink-0 sm:hidden">
+                      <FluidSegmentedControl<ArchiveViewMode>
+                        ariaLabel="切换视图"
+                        size="sm"
+                        shape="rounded"
+                        layout="auto"
+                        value={viewMode}
+                        onChange={setViewMode}
+                        options={[
+                          {
+                            value: "grid",
+                            label: null,
+                            title: "方形专辑",
+                            ariaLabel: "方形专辑",
+                            icon: <LayoutGrid className="h-3.5 w-3.5 shrink-0" />,
+                          },
+                          {
+                            value: "list",
+                            label: null,
+                            title: "专辑条目",
+                            ariaLabel: "专辑条目",
+                            icon: <List className="h-3.5 w-3.5 shrink-0" />,
+                          },
+                        ]}
+                      />
+                    </div>
+                  </div>
                 </div>
 
                 {/* Columns per row + Grid/List View Toggle + Batch Action Button */}
-                <div className="flex flex-wrap items-center justify-end gap-2 shrink-0">
+                <div className="flex flex-wrap items-center justify-between gap-2 shrink-0 sm:justify-end">
                   <span className="text-xs text-[#6E6E73] tabular-nums dark:text-[#98989D]">
                     显示 {filteredItems.length} 张
                   </span>
@@ -954,7 +1035,7 @@ export const SavedArchivePanel: React.FC<SavedArchivePanelProps> = ({
                   )}
 
                   <div
-                    className={`flex items-center gap-1.5 transition-opacity ${
+                    className={`hidden items-center gap-1.5 transition-opacity sm:flex ${
                       viewMode === "list"
                         ? "pointer-events-none opacity-45"
                         : "opacity-100"
@@ -982,30 +1063,32 @@ export const SavedArchivePanel: React.FC<SavedArchivePanelProps> = ({
                     />
                   </div>
 
-                  <FluidSegmentedControl<ArchiveViewMode>
-                    ariaLabel="切换视图"
-                    size="sm"
-                    shape="rounded"
-                    layout="auto"
-                    value={viewMode}
-                    onChange={setViewMode}
-                    options={[
-                      {
-                        value: "grid",
-                        label: null,
-                        title: "方形专辑",
-                        ariaLabel: "方形专辑",
-                        icon: <LayoutGrid className="h-3.5 w-3.5 shrink-0" />,
-                      },
-                      {
-                        value: "list",
-                        label: null,
-                        title: "专辑条目",
-                        ariaLabel: "专辑条目",
-                        icon: <List className="h-3.5 w-3.5 shrink-0" />,
-                      },
-                    ]}
-                  />
+                  <div className="hidden sm:block">
+                    <FluidSegmentedControl<ArchiveViewMode>
+                      ariaLabel="切换视图"
+                      size="sm"
+                      shape="rounded"
+                      layout="auto"
+                      value={viewMode}
+                      onChange={setViewMode}
+                      options={[
+                        {
+                          value: "grid",
+                          label: null,
+                          title: "方形专辑",
+                          ariaLabel: "方形专辑",
+                          icon: <LayoutGrid className="h-3.5 w-3.5 shrink-0" />,
+                        },
+                        {
+                          value: "list",
+                          label: null,
+                          title: "专辑条目",
+                          ariaLabel: "专辑条目",
+                          icon: <List className="h-3.5 w-3.5 shrink-0" />,
+                        },
+                      ]}
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -1201,18 +1284,13 @@ export const SavedArchivePanel: React.FC<SavedArchivePanelProps> = ({
                         }`}
                       >
                         <div className="relative aspect-square w-full overflow-hidden rounded-xl border border-black/[0.08] bg-[#EAE6DC] dark:border-white/[0.1] dark:bg-[#2C2C2E]">
-                          {coverSrc ? (
-                            <img
-                              src={coverSrc}
-                              alt={c.title}
-                              referrerPolicy="no-referrer"
-                              className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-                            />
-                          ) : (
-                            <div className="flex h-full w-full flex-col items-center justify-center text-[#86868B] dark:text-[#636366]">
-                              <Disc3 className="h-8 w-8 opacity-65" />
-                            </div>
-                          )}
+                          <img
+                            src={coverSrc || DEFAULT_COVER_PLACEHOLDER_URL}
+                            alt={c.title || "默认唱片封面"}
+                            referrerPolicy="no-referrer"
+                            onError={handleCoverImageError}
+                            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                          />
                           <span className="pointer-events-none absolute top-2 right-2 rounded-md bg-black/60 px-1.5 py-0.5 font-mono text-[10px] font-bold tracking-wider text-white uppercase backdrop-blur-xs">
                             {isCd ? "CD" : "LP"}
                           </span>
@@ -1280,19 +1358,21 @@ export const SavedArchivePanel: React.FC<SavedArchivePanelProps> = ({
                           onClick={(e) => {
                             if (batchMode) e.stopPropagation();
                           }}
-                          className="mt-3 flex items-center justify-between gap-1 border-t border-black/[0.06] pt-2.5 dark:border-white/[0.08]"
+                          className="mt-3 flex items-center justify-center gap-2 border-t border-black/[0.06] pt-2.5 sm:justify-between sm:gap-1 dark:border-white/[0.08]"
                         >
                           <button
                             type="button"
+                            title="编辑卡片"
+                            aria-label={`编辑 ${c.title || "卡片"}`}
                             onClick={() => onLoadCard(c)}
-                            className={`am-glass-btn-contrast inline-flex min-w-0 flex-1 items-center justify-center gap-1 rounded-full font-semibold whitespace-nowrap ${
+                            className={`am-glass-btn-contrast inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full p-0 leading-none font-semibold whitespace-nowrap sm:w-auto sm:min-w-0 sm:flex-1 sm:gap-1 ${
                               compactGridButtons
-                                ? "px-2 py-1.5 text-[11px]"
-                                : "px-3 py-1.5 text-xs"
+                                ? "sm:h-7 sm:px-2 sm:py-1.5 sm:text-[11px]"
+                                : "sm:h-8 sm:px-3 sm:py-1.5 sm:text-xs"
                             }`}
                           >
-                            <FolderOpen className="h-3.5 w-3.5 shrink-0" />
-                            <span className="truncate">
+                            <Pencil className="h-3.5 w-3.5 shrink-0" />
+                            <span className="hidden truncate sm:inline">
                               {compactGridButtons ? "编辑" : "载入编辑"}
                             </span>
                           </button>
@@ -1306,11 +1386,11 @@ export const SavedArchivePanel: React.FC<SavedArchivePanelProps> = ({
                                 title="同步保存至「我的制作」"
                                 aria-label={`保存 ${c.title || "卡片"} 至我的制作`}
                                 onClick={() => onSaveLocalCardToCreations(c)}
-                                className={`am-glass-btn flex shrink-0 items-center justify-center rounded-full ${
-                                  compactGridButtons ? "h-7 w-7" : "h-8 w-8"
+                                className={`am-glass-btn flex h-7 w-7 shrink-0 items-center justify-center rounded-full p-0 leading-none ${
+                                  compactGridButtons ? "sm:h-7 sm:w-7" : "sm:h-8 sm:w-8"
                                 }`}
                               >
-                                <FolderSync className="h-3.5 w-3.5" />
+                                <FolderSync className="h-3.5 w-3.5 shrink-0" />
                               </button>
                             )}
 
@@ -1320,11 +1400,11 @@ export const SavedArchivePanel: React.FC<SavedArchivePanelProps> = ({
                               title="上传此卡片至卡片社区"
                               aria-label={`上传 ${c.title || "卡片"} 至卡片社区`}
                               onClick={() => onOpenUploadModal(c.id)}
-                              className={`am-glass-btn flex shrink-0 items-center justify-center rounded-full ${
-                                compactGridButtons ? "h-7 w-7" : "h-8 w-8"
+                              className={`am-glass-btn flex h-7 w-7 shrink-0 items-center justify-center rounded-full p-0 leading-none ${
+                                compactGridButtons ? "sm:h-7 sm:w-7" : "sm:h-8 sm:w-8"
                               }`}
                             >
-                              <Upload className="h-3.5 w-3.5" />
+                              <Upload className="h-3.5 w-3.5 shrink-0" />
                             </button>
                           )}
 
@@ -1333,11 +1413,11 @@ export const SavedArchivePanel: React.FC<SavedArchivePanelProps> = ({
                             title="导出文字与封面档案文件"
                             aria-label={`导出 ${c.title || "卡片"}`}
                             onClick={() => onExportSingleCard(c)}
-                            className={`am-glass-btn flex shrink-0 items-center justify-center rounded-full ${
-                              compactGridButtons ? "h-7 w-7" : "h-8 w-8"
+                            className={`am-glass-btn flex h-7 w-7 shrink-0 items-center justify-center rounded-full p-0 leading-none ${
+                              compactGridButtons ? "sm:h-7 sm:w-7" : "sm:h-8 sm:w-8"
                             }`}
                           >
-                            <Download className="h-3.5 w-3.5" />
+                            <Download className="h-3.5 w-3.5 shrink-0" />
                           </button>
 
                           {activeSection === "favorites" && item.entryId ? (
@@ -1346,11 +1426,11 @@ export const SavedArchivePanel: React.FC<SavedArchivePanelProps> = ({
                               title="取消收藏"
                               aria-label="取消收藏"
                               onClick={() => requestSingleDelete(item)}
-                              className={`am-glass-btn flex shrink-0 items-center justify-center rounded-full text-[#007AFF] hover:text-red-600 dark:text-[#0A84FF] dark:hover:text-red-400 ${
-                                compactGridButtons ? "h-7 w-7" : "h-8 w-8"
+                              className={`am-glass-btn flex h-7 w-7 shrink-0 items-center justify-center rounded-full p-0 leading-none text-[#007AFF] hover:text-red-600 dark:text-[#0A84FF] dark:hover:text-red-400 ${
+                                compactGridButtons ? "sm:h-7 sm:w-7" : "sm:h-8 sm:w-8"
                               }`}
                             >
-                              <BookmarkCheck className="h-3.5 w-3.5" />
+                              <BookmarkCheck className="h-3.5 w-3.5 shrink-0" />
                             </button>
                           ) : (
                             <button
@@ -1362,11 +1442,11 @@ export const SavedArchivePanel: React.FC<SavedArchivePanelProps> = ({
                               }
                               aria-label="删除卡片"
                               onClick={() => requestSingleDelete(item)}
-                              className={`am-glass-btn flex shrink-0 items-center justify-center rounded-full text-[#6E6E73] hover:text-red-600 dark:text-[#98989D] dark:hover:text-red-400 ${
-                                compactGridButtons ? "h-7 w-7" : "h-8 w-8"
+                              className={`am-glass-btn flex h-7 w-7 shrink-0 items-center justify-center rounded-full p-0 leading-none text-[#6E6E73] hover:text-red-600 dark:text-[#98989D] dark:hover:text-red-400 ${
+                                compactGridButtons ? "sm:h-7 sm:w-7" : "sm:h-8 sm:w-8"
                               }`}
                             >
-                              <Trash2 className="h-3.5 w-3.5" />
+                              <Trash2 className="h-3.5 w-3.5 shrink-0" />
                             </button>
                           )}
                         </div>
@@ -1412,7 +1492,7 @@ export const SavedArchivePanel: React.FC<SavedArchivePanelProps> = ({
                           onClick={
                             batchMode ? () => toggleSelectKey(item.key) : undefined
                           }
-                          className={`flex items-center gap-4 rounded-2xl px-3.5 py-3 transition-colors ${
+                          className={`flex flex-col gap-2.5 rounded-2xl px-3 py-3 transition-colors sm:flex-row sm:items-center sm:gap-4 sm:px-3.5 ${
                             batchMode ? "cursor-pointer" : ""
                           } ${
                             isSelected
@@ -1422,48 +1502,74 @@ export const SavedArchivePanel: React.FC<SavedArchivePanelProps> = ({
                                 : "bg-black/[0.02] hover:bg-black/[0.045] dark:bg-white/[0.025] dark:hover:bg-white/[0.055]"
                           }`}
                         >
-                          {batchMode && (
-                            <span
-                              className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-colors ${
-                                isSelected
-                                  ? "border-[#007AFF] bg-[#007AFF] text-white"
-                                  : "border-black/25 bg-white/60 text-transparent dark:border-white/30 dark:bg-white/10"
-                              }`}
-                            >
-                              <Check className="h-3.5 w-3.5" />
-                            </span>
-                          )}
+                          <div className="flex min-w-0 flex-1 items-center gap-3 sm:gap-4">
+                            {batchMode && (
+                              <span
+                                className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-colors ${
+                                  isSelected
+                                    ? "border-[#007AFF] bg-[#007AFF] text-white"
+                                    : "border-black/25 bg-white/60 text-transparent dark:border-white/30 dark:bg-white/10"
+                                }`}
+                              >
+                                <Check className="h-3.5 w-3.5" />
+                              </span>
+                            )}
 
-                          <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-black/10 bg-[#F2F2F7] dark:border-white/12 dark:bg-[#2C2C2E]">
-                            {coverSrc ? (
+                            <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-xl border border-black/10 bg-[#F2F2F7] sm:h-14 sm:w-14 dark:border-white/12 dark:bg-[#2C2C2E]">
                               <img
-                                src={coverSrc}
-                                alt={c.title}
+                                src={coverSrc || DEFAULT_COVER_PLACEHOLDER_URL}
+                                alt={c.title || "默认唱片封面"}
                                 referrerPolicy="no-referrer"
+                                onError={handleCoverImageError}
                                 className="h-full w-full object-cover"
                               />
-                            ) : (
-                              <div className="flex h-full w-full items-center justify-center text-[#86868B] dark:text-[#636366]">
-                                <Disc3 className="h-5 w-5" />
+                              <span className="absolute right-1 bottom-1 rounded-[4px] bg-black/60 px-1 py-0.5 font-mono text-[8px] font-bold text-white uppercase backdrop-blur-xs">
+                                {isCd ? "CD" : "LP"}
+                              </span>
+                            </div>
+
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                <span className="truncate text-sm font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                                  {c.title || "未命名专辑"}
+                                </span>
+                                {isCurrent && (
+                                  <span className="text-[11px] font-medium text-[#6E6E73] dark:text-[#98989D]">
+                                    · 当前编辑中
+                                  </span>
+                                )}
                               </div>
-                            )}
-                            <span className="absolute right-1 bottom-1 rounded-[4px] bg-black/60 px-1 py-0.5 font-mono text-[8px] font-bold text-white uppercase backdrop-blur-xs">
-                              {isCd ? "CD" : "LP"}
-                            </span>
+                              <div className="mt-0.5 hidden flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-[#6E6E73] tabular-nums sm:flex dark:text-[#98989D]">
+                                <span>{metaLine || "无元数据"}</span>
+                                {item.authorName && (
+                                  <>
+                                    <span aria-hidden="true">·</span>
+                                    <span>{item.authorName}</span>
+                                    <UserTitleBadge
+                                      tier={resolveUserTitleTier({
+                                        titleTier: item.authorTitleTier,
+                                        authorId: item.authorId,
+                                        authorName: item.authorName,
+                                      })}
+                                      size="xs"
+                                    />
+                                  </>
+                                )}
+                                {item.timestampLabel && (
+                                  <>
+                                    <span aria-hidden="true">·</span>
+                                    <span>{item.timestampLabel}</span>
+                                  </>
+                                )}
+                              </div>
+                              <div className="hidden sm:block">
+                                {renderReviewStatusLine(item)}
+                              </div>
+                            </div>
                           </div>
 
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-2">
-                              <span className="truncate text-sm font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
-                                {c.title || "未命名专辑"}
-                              </span>
-                              {isCurrent && (
-                                <span className="text-[11px] font-medium text-[#6E6E73] dark:text-[#98989D]">
-                                  · 当前编辑中
-                                </span>
-                              )}
-                            </div>
-                            <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-[#6E6E73] tabular-nums dark:text-[#98989D]">
+                          <div className="space-y-1 sm:hidden">
+                            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-[#6E6E73] tabular-nums dark:text-[#98989D]">
                               <span>{metaLine || "无元数据"}</span>
                               {item.authorName && (
                                 <>
@@ -1493,7 +1599,7 @@ export const SavedArchivePanel: React.FC<SavedArchivePanelProps> = ({
                             onClick={(e) => {
                               if (batchMode) e.stopPropagation();
                             }}
-                            className="flex shrink-0 items-center gap-2"
+                            className="flex shrink-0 items-center justify-end gap-1.5 sm:gap-2"
                           >
                             <button
                               type="button"

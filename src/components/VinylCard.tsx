@@ -48,6 +48,8 @@ interface VinylCardProps {
   className?: string;
 }
 
+export const DEFAULT_COVER_PLACEHOLDER_URL = "/assets/default-cover.svg";
+
 export function resolveDisplayCoverUrl(url: string): string {
   if (!url) return "";
   if (
@@ -58,6 +60,17 @@ export function resolveDisplayCoverUrl(url: string): string {
     return url;
   }
   return `/api/image-proxy?url=${encodeURIComponent(url)}`;
+}
+
+export function resolveCoverWithFallback(url?: string): string {
+  return resolveDisplayCoverUrl((url ?? "").trim()) || DEFAULT_COVER_PLACEHOLDER_URL;
+}
+
+export function handleCoverImageError(e: React.SyntheticEvent<HTMLImageElement>): void {
+  const img = e.currentTarget;
+  if (img.dataset.fallbackApplied === "1") return;
+  img.dataset.fallbackApplied = "1";
+  img.src = DEFAULT_COVER_PLACEHOLDER_URL;
 }
 
 export function formatPurchaseDateDisplay(raw?: string): string {
@@ -500,25 +513,14 @@ export const VinylCard: React.FC<VinylCardProps> = ({
             className="h-full w-full overflow-hidden"
             style={{ borderRadius: `${coverRadiusPct}%` }}
           >
-            {imgSrc ? (
-              <img
-                src={imgSrc}
-                alt={`${card.title} album cover`}
-                referrerPolicy="no-referrer"
-                draggable={false}
-                className="pointer-events-none block h-full w-full object-cover object-center select-none"
-              />
-            ) : (
-              <div className="flex h-full w-full flex-col items-center justify-center bg-[#E4DFD4] px-6 text-center text-[#5A554C]">
-                <Disc3 className="mb-3 h-10 w-10 stroke-[1.25] opacity-60" />
-                <div className="text-xs font-semibold tracking-wider uppercase opacity-75">
-                  {card.originalLabel || "Archival Sleeve"}
-                </div>
-                <div className="mt-1 text-[10.5px] opacity-60">
-                  上传图片或解析链接以载入唱片封面
-                </div>
-              </div>
-            )}
+            <img
+              src={imgSrc || DEFAULT_COVER_PLACEHOLDER_URL}
+              alt={`${card.title || "未命名专辑"} album cover`}
+              referrerPolicy="no-referrer"
+              draggable={false}
+              onError={handleCoverImageError}
+              className="pointer-events-none block h-full w-full object-cover object-center select-none"
+            />
           </div>
         </div>
       )}
@@ -1643,23 +1645,14 @@ export const VinylCard: React.FC<VinylCardProps> = ({
               className="h-full w-full overflow-hidden"
               style={{ borderRadius: `${coverRadiusPct}%` }}
             >
-              {imgSrc ? (
-                <img
-                  src={imgSrc}
-                  alt={`${card.title} album cover`}
-                  referrerPolicy="no-referrer"
-                  draggable={false}
-                  className="pointer-events-none block h-full w-full object-cover object-center select-none"
-                />
-              ) : (
-                <div className="flex h-full w-full flex-col items-center justify-center bg-[#E4DFD4] px-4 text-center text-[#5A554C]">
-                  <Disc3 className="mb-2 h-7 w-7 stroke-[1.25] opacity-60" />
-                  <div className="text-[10px] font-semibold tracking-wider uppercase opacity-75">
-                    {card.originalLabel || "CD Archival"}
-                  </div>
-                  <div className="mt-0.5 text-[8.5px] opacity-60">载入封面图片</div>
-                </div>
-              )}
+              <img
+                src={imgSrc || DEFAULT_COVER_PLACEHOLDER_URL}
+                alt={`${card.title || "未命名专辑"} album cover`}
+                referrerPolicy="no-referrer"
+                draggable={false}
+                onError={handleCoverImageError}
+                className="pointer-events-none block h-full w-full object-cover object-center select-none"
+              />
             </div>
           </div>
         )}

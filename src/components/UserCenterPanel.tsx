@@ -57,7 +57,9 @@ import { GlassTextarea } from "./GlassTextarea";
 import { UserAvatarSquare } from "./UserAvatarSquare";
 import { UserTitleBadge } from "./UserTitleBadge";
 import {
+  DEFAULT_COVER_PLACEHOLDER_URL,
   formatBackArtistDisplay,
+  handleCoverImageError,
   resolveDisplayCoverUrl,
   VinylCard,
 } from "./VinylCard";
@@ -537,8 +539,8 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
         aria-hidden="true"
         className="am-editor-pane pointer-events-none absolute inset-0 z-0"
       />
-      <div className="no-scrollbar relative z-10 min-w-0 flex-1 overflow-y-auto px-6 pt-6 pb-20 lg:px-9 lg:pt-7 lg:pb-20">
-        <div className="mx-auto w-full max-w-[1160px] min-w-0 space-y-6">
+      <div className="no-scrollbar relative z-10 min-w-0 flex-1 overflow-y-auto px-4 pt-5 pb-20 sm:px-6 sm:pt-6 lg:px-9 lg:pt-7 lg:pb-20">
+        <div className="mx-auto w-full max-w-[1160px] min-w-0 space-y-5 sm:space-y-6">
           {/* Header */}
           <div className="flex flex-wrap items-baseline justify-between gap-3 border-b border-black/[0.07] pb-4 dark:border-white/[0.08]">
             <div>
@@ -564,7 +566,7 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
 
           <div className="space-y-6">
             {/* Profile Summary Banner */}
-            <div className="am-glass-card rounded-3xl p-6">
+            <div className="am-glass-card rounded-3xl p-4 sm:p-6">
               <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex min-w-0 items-center gap-4">
                   <UserAvatarSquare user={user} size="xl" />
@@ -648,8 +650,52 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                 </div>
               )}
 
-            {/* Sub-navigation */}
-            <div className="flex flex-wrap items-center justify-between gap-3">
+            {/* Sub-navigation (Dropdown on Mobile, Segmented Control on Desktop) */}
+            <div className="sm:hidden">
+              <AppleGlassSelect<UserCenterSection>
+                ariaLabel="用户中心功能分区"
+                size="sm"
+                value={activeSection}
+                onChange={setActiveSection}
+                options={[
+                  ...(isAdmin
+                    ? [
+                        {
+                          value: "notifications" as const,
+                          label:
+                            unreadNotificationCount > 0
+                              ? `通知信息 (${unreadNotificationCount > 99 ? "99+" : unreadNotificationCount})`
+                              : "通知信息",
+                        },
+                        {
+                          value: "moderation" as const,
+                          label:
+                            pendingReviews.length > 0
+                              ? `上传审核 (${pendingReviews.length})`
+                              : "上传审核",
+                        },
+                        { value: "profile" as const, label: "个人资料" },
+                      ]
+                    : [
+                        { value: "profile" as const, label: "个人资料" },
+                        {
+                          value: "notifications" as const,
+                          label:
+                            unreadNotificationCount > 0
+                              ? `通知信息 (${unreadNotificationCount > 99 ? "99+" : unreadNotificationCount})`
+                              : "通知信息",
+                        },
+                      ]),
+                  { value: "preferences", label: "创作偏好" },
+                  { value: "security", label: "账号安全" },
+                  { value: "cards", label: `我的近期卡片 (${savedCards.length})` },
+                ]}
+                className="w-full"
+              />
+            </div>
+
+            <div className="no-scrollbar hidden max-w-full overflow-x-auto pb-0.5 sm:block">
+              <div className="inline-flex min-w-max items-center">
               <FluidSegmentedControl<UserCenterSection>
                 ariaLabel="用户中心功能分区"
                 size="md"
@@ -707,6 +753,7 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                   { value: "cards", label: `我的近期卡片 (${savedCards.length})` },
                 ]}
               />
+              </div>
             </div>
 
             {/* Section Body */}
@@ -1121,20 +1168,19 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                                       </div>
                                       <div className="mt-2 flex items-center gap-3 min-w-0">
                                         <div className="h-11 w-11 shrink-0 overflow-hidden rounded-lg bg-[#EAE6DC] dark:bg-[#2C2C2E]">
-                                          {matchedExisting.card.coverUrl ? (
-                                            <img
-                                              src={resolveDisplayCoverUrl(
-                                                matchedExisting.card.coverUrl
-                                              )}
-                                              alt={matchedExisting.card.title}
-                                              referrerPolicy="no-referrer"
-                                              className="h-full w-full object-cover"
-                                            />
-                                          ) : (
-                                            <div className="flex h-full w-full items-center justify-center text-[#86868B]">
-                                              <Disc3 className="h-4 w-4" />
-                                            </div>
-                                          )}
+                                          <img
+                                            src={
+                                              matchedExisting.card.coverUrl
+                                                ? resolveDisplayCoverUrl(
+                                                    matchedExisting.card.coverUrl
+                                                  ) || DEFAULT_COVER_PLACEHOLDER_URL
+                                                : DEFAULT_COVER_PLACEHOLDER_URL
+                                            }
+                                            alt={matchedExisting.card.title || "默认唱片封面"}
+                                            referrerPolicy="no-referrer"
+                                            onError={handleCoverImageError}
+                                            className="h-full w-full object-cover"
+                                          />
                                         </div>
                                         <div className="min-w-0 flex-1 text-xs">
                                           <div className="truncate font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
@@ -1309,20 +1355,6 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                                                 ]?.label ?? detailCard.paperStock}
                                               </dd>
                                             </div>
-                                            <div className="break-words">
-                                              <dt className="inline text-[#6E6E73] dark:text-[#98989D]">
-                                                购入信息：
-                                              </dt>
-                                              <dd className="inline text-[#1D1D1F] dark:text-[#F5F5F7]">
-                                                {[
-                                                  detailCard.purchaseChannel,
-                                                  detailCard.purchaseDate,
-                                                  detailCard.purchasePrice,
-                                                ]
-                                                  .filter(Boolean)
-                                                  .join(" · ") || "未填写"}
-                                              </dd>
-                                            </div>
                                             <div className="break-all">
                                               <dt className="inline text-[#6E6E73] dark:text-[#98989D]">
                                                 档案文件：
@@ -1423,35 +1455,6 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                                           )}
                                         </div>
                                       )}
-
-                                      {(() => {
-                                        const moreAlbums = (
-                                          detailCard.cardFormat === "cd"
-                                            ? detailCard.cdMoreAlbums
-                                            : detailCard.lpMoreAlbums
-                                        )?.filter(Boolean);
-                                        if (!moreAlbums || moreAlbums.length === 0) {
-                                          return null;
-                                        }
-                                        return (
-                                          <div className="min-w-0 pt-3.5">
-                                            <div className="mb-2 text-[11px] font-semibold text-[#6E6E73] tabular-nums dark:text-[#98989D]">
-                                              更多专辑封面 ({moreAlbums.length})
-                                            </div>
-                                            <div className="flex flex-wrap gap-2">
-                                              {moreAlbums.map((url, idx) => (
-                                                <img
-                                                  key={`${idx}-${url.slice(0, 24)}`}
-                                                  src={resolveDisplayCoverUrl(url)}
-                                                  alt={`相关专辑 ${idx + 1}`}
-                                                  referrerPolicy="no-referrer"
-                                                  className="h-11 w-11 rounded-lg object-cover ring-1 ring-black/10 dark:ring-white/15"
-                                                />
-                                              ))}
-                                            </div>
-                                          </div>
-                                        );
-                                      })()}
                                     </div>
                                   </div>
 
@@ -1534,20 +1537,19 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                                 /* Normal User Card Attachment Summary */
                                 <div className="flex min-w-0 items-center gap-3.5 rounded-2xl bg-black/[0.03] p-3 dark:bg-white/[0.04]">
                                   <div className="h-14 w-14 shrink-0 overflow-hidden rounded-xl bg-[#EAE6DC] dark:bg-[#2C2C2E]">
-                                    {detailCard.coverUrl ? (
-                                      <img
-                                        src={resolveDisplayCoverUrl(
-                                          detailCard.coverUrl
-                                        )}
-                                        alt={detailCard.title}
-                                        referrerPolicy="no-referrer"
-                                        className="h-full w-full object-cover"
-                                      />
-                                    ) : (
-                                      <div className="flex h-full w-full items-center justify-center text-[#86868B] dark:text-[#636366]">
-                                        <Disc3 className="h-5 w-5" />
-                                      </div>
-                                    )}
+                                    <img
+                                      src={
+                                        detailCard.coverUrl
+                                          ? resolveDisplayCoverUrl(
+                                              detailCard.coverUrl
+                                            ) || DEFAULT_COVER_PLACEHOLDER_URL
+                                          : DEFAULT_COVER_PLACEHOLDER_URL
+                                      }
+                                      alt={detailCard.title || "默认唱片封面"}
+                                      referrerPolicy="no-referrer"
+                                      onError={handleCoverImageError}
+                                      className="h-full w-full object-cover"
+                                    />
                                   </div>
                                   <div className="min-w-0 flex-1">
                                     <div className="truncate text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
@@ -1964,18 +1966,13 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                           className="am-glass-btn flex items-center gap-3 rounded-2xl p-3 text-left"
                         >
                           <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-xl border border-black/10 bg-[#F2F2F7] dark:border-white/12 dark:bg-[#2C2C2E]">
-                            {coverSrc ? (
-                              <img
-                                src={coverSrc}
-                                alt={c.title}
-                                referrerPolicy="no-referrer"
-                                className="h-full w-full object-cover"
-                              />
-                            ) : (
-                              <div className="flex h-full w-full items-center justify-center text-[#86868B] dark:text-[#636366]">
-                                <Disc3 className="h-5 w-5" />
-                              </div>
-                            )}
+                            <img
+                              src={coverSrc || DEFAULT_COVER_PLACEHOLDER_URL}
+                              alt={c.title || "默认唱片封面"}
+                              referrerPolicy="no-referrer"
+                              onError={handleCoverImageError}
+                              className="h-full w-full object-cover"
+                            />
                           </div>
                           <div className="min-w-0 flex-1">
                             <div className="truncate text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
@@ -2073,18 +2070,13 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                             <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                               <div className="flex min-w-0 items-start gap-3.5">
                                 <div className="h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-black/10 bg-[#EAE6DC] dark:border-white/12 dark:bg-[#2C2C2E]">
-                                  {coverSrc ? (
-                                    <img
-                                      src={coverSrc}
-                                      alt={entry.card.title}
-                                      referrerPolicy="no-referrer"
-                                      className="h-full w-full object-cover"
-                                    />
-                                  ) : (
-                                    <div className="flex h-full w-full items-center justify-center text-[#86868B] dark:text-[#636366]">
-                                      <Disc3 className="h-5 w-5" />
-                                    </div>
-                                  )}
+                                  <img
+                                    src={coverSrc || DEFAULT_COVER_PLACEHOLDER_URL}
+                                    alt={entry.card.title || "默认唱片封面"}
+                                    referrerPolicy="no-referrer"
+                                    onError={handleCoverImageError}
+                                    className="h-full w-full object-cover"
+                                  />
                                 </div>
 
                                 <div className="min-w-0 space-y-1">
