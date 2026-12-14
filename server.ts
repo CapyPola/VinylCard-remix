@@ -3,6 +3,7 @@ import express, { type Request, type Response } from "express";
 import path from "path";
 import fs from "fs";
 import { fileURLToPath } from "url";
+import { registerDatabaseApi } from "./server/api.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -823,6 +824,9 @@ async function resolveSpotifyUrl(parsed: URL): Promise<ResolvedAlbumPayload | nu
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: "15mb" }));
+
+  // SQLite database, auth, media upload, and admin console APIs
+  registerDatabaseApi(app);
 
   app.get("/api/health", (_req: Request, res: Response) => {
     res.json({

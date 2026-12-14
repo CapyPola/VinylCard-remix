@@ -1,5 +1,10 @@
 import React, { useRef, useState } from "react";
-import { Link2, Trash2, Upload } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Link2, Loader2, Trash2, Upload } from "lucide-react";
+import {
+  formatBytes,
+  processCoverUploadFile,
+  tryUploadMediaToServer,
+} from "../utils/imageProcessor";
 import { handleCoverImageError, resolveCoverWithFallback } from "./VinylCard";
 
 interface CoverUploadPanelProps {
@@ -17,28 +22,55 @@ export const CoverUploadPanel: React.FC<CoverUploadPanelProps> = ({
   const [isDragging, setIsDragging] = useState(false);
   const [urlInput, setUrlInput] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [processing, setProcessing] = useState(false);
+  const [notice, setNotice] = useState<{
+    tone: "warning" | "info";
+    text: string;
+  } | null>(null);
 
-  const handleFile = (file: File) => {
-    if (!file.type.startsWith("image/")) {
-      setError("请选择 PNG、JPG 或 WebP 格式的图片文件");
-      return;
-    }
+  const handleFile = async (file: File) => {
     setError(null);
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = typeof reader.result === "string" ? reader.result : "";
-      if (result) {
-        onSelectCover(result);
+    setNotice(null);
+    setProcessing(true);
+    try {
+      const processed = await processCoverUploadFile(file);
+      const uploadedUrl = await tryUploadMediaToServer("covers", processed.dataUrl);
+      const finalUrl = uploadedUrl || processed.dataUrl;
+      onSelectCover(finalUrl);
+
+      if (processed.warnedOver3Mb) {
+        setNotice({
+          tone: "warning",
+          text: `原图 ${formatBytes(processed.originalBytes)} 已超过 3 MB，系统已自动压缩至 ${formatBytes(processed.finalBytes)}（1.5 MB 以内），以兼顾画质与加载速度。`,
+        });
+      } else if (processed.compressed) {
+        setNotice({
+          tone: "info",
+          text: `原图 ${formatBytes(processed.originalBytes)} 超过 1.5 MB，已自动压缩至 ${formatBytes(processed.finalBytes)}。`,
+        });
+      } else {
+        setNotice({
+          tone: "info",
+          text: `原图 ${formatBytes(processed.originalBytes)}（未超过 1.5 MB），已无损保留原图${uploadedUrl ? "并存入服务器" : ""}。`,
+        });
       }
-    };
-    reader.readAsDataURL(file);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "请选择 JPG、PNG、WebP 或 GIF 格式的图片文件"
+      );
+    } finally {
+      setProcessing(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
   };
 
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
     setIsDragging(false);
     const file = e.dataTransfer.files?.[0];
-    if (file) handleFile(file);
+    if (file) void handleFile(file);
   };
 
   const handleApplyUrl = (e: React.FormEvent) => {
@@ -50,6 +82,10 @@ export const CoverUploadPanel: React.FC<CoverUploadPanelProps> = ({
       return;
     }
     setError(null);
+    setNotice({
+      tone: "info",
+      text: "已直接保存网络图片直链，不占用服务器图片存储空间。",
+    });
     onSelectCover(trimmed);
   };
 
@@ -101,30 +137,34 @@ export const CoverUploadPanel: React.FC<CoverUploadPanelProps> = ({
               compact ? "mb-2 h-8 w-8" : "mb-2.5 h-10 w-10"
             }`}
           >
-            <Upload className={compact ? "h-4 w-4" : "h-5 w-5"} />
+            {processing ? (
+              <Loader2 className={`${compact ? "h-4 w-4" : "h-5 w-5"} animate-spin`} />
+            ) : (
+              <Upload className={compact ? "h-4 w-4" : "h-5 w-5"} />
+            )}
           </div>
           <div
             className={`font-medium text-[#1D1D1F] dark:text-[#F5F5F7] ${
               compact ? "text-xs" : "text-sm"
             }`}
           >
-            拖拽封面图片到此，或点击选择文件
+            {processing ? "正在处理封面图片…" : "拖拽封面图片到此，或点击选择文件"}
           </div>
           <div
             className={`text-[#6E6E73] dark:text-[#98989D] ${
               compact ? "mt-0.5 text-[11px]" : "mt-1 text-xs"
             }`}
           >
-            支持 JPG / PNG / WebP，保留原图清晰度用于无损导出
+            ≤ 1.5 MB 保留原图，超出会自动压缩（超过 3 MB 会提醒）；流媒体/直链仅存链接
           </div>
           <input
             ref={fileInputRef}
             type="file"
-            accept="image/*"
+            accept="image/jpeg,image/png,image/webp,image/gif"
             className="hidden"
             onChange={(e) => {
               const file = e.target.files?.[0];
-              if (file) handleFile(file);
+              if (file) void handleFile(file);
             }}
           />
         </div>
@@ -173,8 +213,25 @@ export const CoverUploadPanel: React.FC<CoverUploadPanelProps> = ({
         </form>
       </div>
 
+      {notice && (
+        <div
+          className={
+            notice.tone === "warning"
+              ? "flex items-start gap-2 rounded-xl border border-[#FF9F0A]/35 bg-[#FF9F0A]/12 px-3.5 py-2 text-xs text-[#8A4F00] dark:border-[#FFD60A]/30 dark:bg-[#FFD60A]/10 dark:text-[#FFD60A]"
+              : "flex items-start gap-2 rounded-xl border border-black/[0.08] bg-black/[0.04] px-3.5 py-2 text-xs text-[#3A3A3C] dark:border-white/[0.1] dark:bg-white/[0.06] dark:text-[#D1D1D6]"
+          }
+        >
+          {notice.tone === "warning" ? (
+            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          ) : (
+            <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+          )}
+          <span className="leading-relaxed">{notice.text}</span>
+        </div>
+      )}
+
       {error && (
-        <div className="rounded-xl border border-[#FF9F0A]/30 bg-[#FF9F0A]/10 px-3.5 py-2 text-xs text-[#995C00] dark:border-[#FFD60A]/25 dark:bg-[#FFD60A]/10 dark:text-[#FFD60A]">
+        <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2 text-xs text-red-700 dark:border-red-400/25 dark:bg-red-500/15 dark:text-red-300">
           {error}
         </div>
       )}

@@ -2,6 +2,10 @@ import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import { Check, RotateCcw, X, ZoomIn } from "lucide-react";
+import {
+  exportAvatarCanvasToWebp,
+  tryUploadMediaToServer,
+} from "../utils/imageProcessor";
 
 interface AvatarCropModalProps {
   open: boolean;
@@ -110,7 +114,7 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
     return () => el.removeEventListener("wheel", onWheel);
   }, [open, baseScale, naturalSize]);
 
-  const handleConfirmCrop = () => {
+  const handleConfirmCrop = async () => {
     const img = imgRef.current;
     if (!img || !imageReady) return;
 
@@ -130,7 +134,9 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
     ctx.imageSmoothingQuality = "high";
     ctx.drawImage(img, drawX, drawY, drawW, drawH);
 
-    onConfirm(canvas.toDataURL("image/jpeg", 0.9));
+    const dataUrl = exportAvatarCanvasToWebp(canvas, 0.85);
+    const uploadedUrl = await tryUploadMediaToServer("avatars", dataUrl);
+    onConfirm(uploadedUrl || dataUrl);
   };
 
   if (typeof document === "undefined") return null;

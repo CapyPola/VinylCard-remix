@@ -1,6 +1,10 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { animate, motion, useMotionValue, useSpring } from "motion/react";
 import { Plus, X } from "lucide-react";
+import {
+  processMoreAlbumUploadFile,
+  tryUploadMediaToServer,
+} from "../utils/imageProcessor";
 import { resolveDisplayCoverUrl } from "./VinylCard";
 
 interface MoreAlbumsFluidGridProps {
@@ -652,18 +656,24 @@ export const MoreAlbumsFluidGrid: React.FC<MoreAlbumsFluidGridProps> = ({
                 <span className="mt-0.5 text-[9px]">#{idx + 1}</span>
                 <input
                   type="file"
-                  accept="image/*"
+                  accept="image/jpeg,image/png,image/webp,image/gif"
                   className="hidden"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
+                  onChange={async (e) => {
+                    const inputEl = e.currentTarget;
+                    const file = inputEl.files?.[0];
                     if (file && onUploadFile) {
-                      const reader = new FileReader();
-                      reader.onload = () => {
-                        if (typeof reader.result === "string") {
-                          onUploadFile(idx, reader.result);
-                        }
-                      };
-                      reader.readAsDataURL(file);
+                      try {
+                        const processed = await processMoreAlbumUploadFile(file);
+                        const uploadedUrl = await tryUploadMediaToServer(
+                          "more-albums",
+                          processed.dataUrl
+                        );
+                        onUploadFile(idx, uploadedUrl || processed.dataUrl);
+                      } catch {
+                        // Ignore unsupported or corrupted files silently in slot uploader
+                      } finally {
+                        inputEl.value = "";
+                      }
                     }
                   }}
                 />

@@ -51,6 +51,7 @@ import {
 } from "../utils/userSession";
 import { AppleGlassSelect } from "./AppleGlassSelect";
 import { AvatarCropModal } from "./AvatarCropModal";
+import { DatabaseAdminPanel } from "./DatabaseAdminPanel";
 import { FluidSegmentedControl } from "./FluidSegmentedControl";
 import { GlassSwitch } from "./GlassSwitch";
 import { GlassTextarea } from "./GlassTextarea";
@@ -70,7 +71,8 @@ type UserCenterSection =
   | "preferences"
   | "security"
   | "cards"
-  | "moderation";
+  | "moderation"
+  | "database";
 
 interface UserCenterPanelProps {
   user: UserProfile;
@@ -398,7 +400,7 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
     setEmailDraft(user.email ?? "");
     setBioDraft(user.bio ?? "");
     setAvatarUrlDraft(user.avatarUrl ?? "");
-    if (!isAdmin && activeSection === "moderation") {
+    if (!isAdmin && (activeSection === "moderation" || activeSection === "database")) {
       setActiveSection("profile");
     }
     if (!isAdmin && mailFilter === "review") {
@@ -689,6 +691,9 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                   { value: "preferences", label: "创作偏好" },
                   { value: "security", label: "账号安全" },
                   { value: "cards", label: `我的近期卡片 (${savedCards.length})` },
+                  ...(isAdmin
+                    ? [{ value: "database" as const, label: "数据库管理" }]
+                    : []),
                 ]}
                 className="w-full"
               />
@@ -751,6 +756,9 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                   { value: "preferences", label: "创作偏好" },
                   { value: "security", label: "账号安全" },
                   { value: "cards", label: `我的近期卡片 (${savedCards.length})` },
+                  ...(isAdmin
+                    ? [{ value: "database" as const, label: "数据库管理" }]
+                    : []),
                 ]}
               />
               </div>
@@ -2238,6 +2246,10 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                   );
                 })()}
               </div>
+            )}
+
+            {activeSection === "database" && isAdmin && (
+              <DatabaseAdminPanel defaultUsername={user.username || "CapyPola"} />
             )}
           </div>
         </div>
