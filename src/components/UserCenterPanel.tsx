@@ -46,8 +46,12 @@ import {
 } from "../types/user";
 import { formatUploadDateTime } from "../utils/userLibraryStore";
 import {
-  updateAccountPassword,
-  updateCurrentUserProfile,
+  updateDbPassword,
+  updateDbProfile,
+} from "../utils/dbApiClient";
+import {
+  validateEmailFormat,
+  validateNicknameFormat,
 } from "../utils/userSession";
 import { AppleGlassSelect } from "./AppleGlassSelect";
 import { AvatarCropModal } from "./AvatarCropModal";
@@ -481,56 +485,75 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
     reader.readAsDataURL(file);
   };
 
-  const handleSaveProfile = (e: React.FormEvent) => {
+  const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanEmail = emailDraft.trim();
-    if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      onShowNotice("error", "邮箱格式不正确，请检查后再保存");
+    const cleanNickname = nicknameDraft.trim();
+    const cleanEmail = emailDraft.trim().toLowerCase();
+
+    const nickErr = validateNicknameFormat(cleanNickname);
+    if (nickErr) {
+      onShowNotice("error", nickErr);
       return;
     }
-    const updated = updateCurrentUserProfile(user.id, {
-      nickname: nicknameDraft.trim() || user.username,
-      email: cleanEmail,
-      bio: bioDraft.trim(),
-      avatarUrl: avatarUrlDraft.trim(),
-    });
-    if (updated) {
-      onUserChange(updated);
-      onShowNotice("success", "个人资料已保存");
+    const emailErr = validateEmailFormat(cleanEmail);
+    if (emailErr) {
+      onShowNotice("error", emailErr);
+      return;
+    }
+    try {
+      const res = await updateDbProfile({
+        nickname: cleanNickname,
+        email: cleanEmail,
+        bio: bioDraft.trim(),
+        avatarUrl: avatarUrlDraft.trim(),
+      });
+      onUserChange(res.user);
+      onShowNotice("success", "个人资料已保存并同步至数据库");
+    } catch (err) {
+      onShowNotice("error", err instanceof Error ? err.message : "保存个人资料失败");
     }
   };
 
-  const handleUpdatePreferences = (
+  const handleUpdatePreferences = async (
     patch: Partial<UserProfile["preferences"]>
   ) => {
-    const updated = updateCurrentUserProfile(user.id, {
-      preferences: {
-        ...user.preferences,
-        ...patch,
-      },
-    });
-    if (updated) {
-      onUserChange(updated);
-      onShowNotice("success", "偏好设置已保存");
+    try {
+      const res = await updateDbProfile({
+        preferences: {
+          ...user.preferences,
+          ...patch,
+        },
+      });
+      onUserChange(res.user);
+      onShowNotice("success", "偏好设置已保存并同步至数据库");
+    } catch (err) {
+      onShowNotice("error", err instanceof Error ? err.message : "保存偏好设置失败");
     }
   };
 
-  const handlePasswordSubmit = (e: React.FormEvent) => {
+  const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setPwError(null);
+    if (newPw.length < 6) {
+      setPwError("新密码长度至少需要 6 位");
+      return;
+    }
     if (newPw !== confirmNewPw) {
       setPwError("两次输入的新密码不一致");
       return;
     }
-    const result = updateAccountPassword(user.id, currentPw, newPw);
-    if (!result.ok) {
-      setPwError(result.error);
-      return;
+    try {
+      await updateDbPassword({
+        currentPassword: currentPw,
+        newPassword: newPw,
+      });
+      setCurrentPw("");
+      setNewPw("");
+      setConfirmNewPw("");
+      onShowNotice("success", "登录密码已更新");
+    } catch (err) {
+      setPwError(err instanceof Error ? err.message : "密码修改失败");
     }
-    setCurrentPw("");
-    setNewPw("");
-    setConfirmNewPw("");
-    onShowNotice("success", "登录密码已更新");
   };
 
   const draftAvatarSrc = avatarUrlDraft ? resolveDisplayCoverUrl(avatarUrlDraft) : "";
@@ -1646,14 +1669,16 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                       htmlFor="profile-nickname"
                       className="mb-1.5 block text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]"
                     >
-                      用户昵称
+                      用户昵称 *（唯一，公开显示）
                     </label>
                     <input
                       id="profile-nickname"
                       type="text"
+                      required
+                      maxLength={24}
                       value={nicknameDraft}
                       onChange={(e) => setNicknameDraft(e.target.value)}
-                      placeholder="输入显示昵称"
+                      placeholder="输入显示昵称（2-24 字符）"
                       className="am-glass-input w-full rounded-xl px-3.5 py-2 text-sm"
                     />
                   </div>
@@ -1663,11 +1688,12 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                       htmlFor="profile-email"
                       className="mb-1.5 block text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]"
                     >
-                      绑定邮箱
+                      绑定邮箱 *（唯一）
                     </label>
                     <input
                       id="profile-email"
                       type="email"
+                      required
                       value={emailDraft}
                       onChange={(e) => setEmailDraft(e.target.value)}
                       placeholder="name@example.com"

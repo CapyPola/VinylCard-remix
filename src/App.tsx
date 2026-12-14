@@ -1,4 +1,4 @@
-import { startTransition, useEffect, useRef, useState } from "react";
+import { startTransition, useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   BookmarkPlus,
@@ -111,7 +111,28 @@ import {
   saveUserLibraryStore,
   type UserLibraryStoreState,
 } from "./utils/userLibraryStore";
-import { logoutCurrentUser, readCurrentUser } from "./utils/userSession";
+import {
+  addSupplementDb,
+  batchUpsertPersonalCardsDb,
+  deleteCommunityCardDb,
+  deleteNotificationDb,
+  deletePersonalCardDb,
+  deleteSupplementDb,
+  fetchCommunityBootstrap,
+  fetchCurrentDbUser,
+  fetchMyDbLibrary,
+  logoutDbAccount,
+  markAllNotificationsReadDb,
+  markNotificationReadDb,
+  reviewCommunityCardDb,
+  submitCommunityCardDb,
+  toggleFavoriteDb,
+  upsertPersonalCardDb,
+} from "./utils/dbApiClient";
+import {
+  logoutCurrentUser,
+  setPublicAuthorsCache,
+} from "./utils/userSession";
 
 const TUTORIAL_SEEN_KEY = "vinylcard_tutorial_seen_v1";
 
@@ -314,9 +335,7 @@ export default function App() {
 
   const [activeTab, setActiveTab] = useState<StudioTab>("edit");
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
-  const [currentUser, setCurrentUser] = useState<UserProfile | null>(() =>
-    readCurrentUser()
-  );
+  const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authIntent, setAuthIntent] = useState<"account" | "stay" | "upload">("account");
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
@@ -1011,6 +1030,116 @@ export default function App() {
     };
   }, []);
 
+  const syncCommunityFromDb = useCallback(async () => {
+    try {
+      const boot = await fetchCommunityBootstrap();
+      setPublicAuthorsCache(boot.publicAuthorsById || {});
+      setUserLibraryState((prev) => ({
+        ...prev,
+        communityUploads: Array.isArray(boot.communityUploads)
+          ? boot.communityUploads.map((e) => ({
+              ...e,
+              card: e.card ? normalizeCard(e.card) : e.card,
+            }))
+          : prev.communityUploads,
+        communitySupplementsByEntry:
+          boot.supplementsByEntry && typeof boot.supplementsByEntry === "object"
+            ? boot.supplementsByEntry
+            : prev.communitySupplementsByEntry,
+        deletedCommunityIds: Array.isArray(boot.deletedCommunityIds)
+          ? boot.deletedCommunityIds
+          : prev.deletedCommunityIds,
+        updatedAt: Date.now(),
+      }));
+    } catch {
+      // Keep local view gracefully if server is temporarily unreachable
+    }
+  }, []);
+
+  const syncMyLibraryFromDb = useCallback(async (user: UserProfile) => {
+    try {
+      const [lib, boot] = await Promise.all([
+        fetchMyDbLibrary(),
+        fetchCommunityBootstrap(),
+      ]);
+      setPublicAuthorsCache(boot.publicAuthorsById || {});
+      const entryPool = new Map<string, CommunityCardEntry>();
+      for (const sample of COMMUNITY_SAMPLE_CARDS) {
+        entryPool.set(sample.id, sample);
+      }
+      for (const item of boot.communityUploads || []) {
+        entryPool.set(item.id, {
+          ...item,
+          card: item.card ? normalizeCard(item.card) : item.card,
+        });
+      }
+      const mappedFavorites: FavoriteCommunityEntry[] = [];
+      for (const fav of lib.favoriteEntries || []) {
+        const entry = entryPool.get(fav.entryId);
+        if (!entry) continue;
+        mappedFavorites.push({
+          entryId: entry.id,
+          authorId: entry.authorId,
+          authorName: entry.authorName,
+          authorTitleTier:
+            entry.authorTitleTier ??
+            resolveUserTitleTier({
+              authorId: entry.authorId,
+              authorName: entry.authorName,
+            }),
+          publishedAt: entry.publishedAt,
+          favoritedAt: fav.favoritedAt,
+          card: normalizeCard({ ...entry.card }),
+        });
+      }
+
+      setUserLibraryState((prev) => ({
+        ...prev,
+        creationsByUser: {
+          ...prev.creationsByUser,
+          [user.id]: (lib.personalCards || []).map(normalizeCard),
+        },
+        favoritesByUser: {
+          ...prev.favoritesByUser,
+          [user.id]: mappedFavorites,
+        },
+        communityUploads: (boot.communityUploads || []).map((e) => ({
+          ...e,
+          card: e.card ? normalizeCard(e.card) : e.card,
+        })),
+        communitySupplementsByEntry: boot.supplementsByEntry || {},
+        deletedCommunityIds: boot.deletedCommunityIds || [],
+        notifications: Array.isArray(lib.notifications) ? lib.notifications : [],
+        updatedAt: Date.now(),
+      }));
+    } catch {
+      // Ignore transient network errors
+    }
+  }, []);
+
+  // Hydrate authenticated SQLite user session & public community data on mount
+  useEffect(() => {
+    let active = true;
+    void syncCommunityFromDb();
+    fetchCurrentDbUser()
+      .then((res) => {
+        if (!active) return;
+        if (res.user) {
+          setCurrentUser(res.user);
+          void syncMyLibraryFromDb(res.user);
+        } else {
+          setCurrentUser(null);
+        }
+      })
+      .catch(() => {
+        if (!active) return;
+        setCurrentUser(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [syncCommunityFromDb, syncMyLibraryFromDb]);
+
   useEffect(() => {
     if (!userLibHydratedRef.current) return;
     const timer = window.setTimeout(() => {
@@ -1421,13 +1550,19 @@ export default function App() {
           updatedAt: Date.now(),
         };
       });
+      void upsertPersonalCardDb(toSave).catch((err) => {
+        showNotice(
+          "error",
+          err instanceof Error ? `云端同步失败：${err.message}` : "云端同步卡片失败"
+        );
+      });
     }
     setSavedJustNow(true);
     setTimeout(() => setSavedJustNow(false), 1800);
     showNotice(
       "success",
       currentUser
-        ? `《${toSave.title || "未命名卡片"}》已保存至本地档案与我的制作`
+        ? `《${toSave.title || "未命名卡片"}》已保存至本地档案与 SQLite 我的制作`
         : `《${toSave.title || "未命名卡片"}》已保存至本地档案库`,
       toSave.coverUrl
     );
@@ -1445,10 +1580,11 @@ export default function App() {
 
   const handleSyncLocalToCreations = () => {
     if (!currentUser || syncableLocalCards.length === 0) return;
+    const toSync = [...syncableLocalCards];
     setUserLibrary((prev) => {
       const existing = prev.creationsByUser[currentUser.id] ?? [];
       const existingIds = new Set(existing.map((c) => c.id));
-      const toAdd = syncableLocalCards.filter((c) => !existingIds.has(c.id));
+      const toAdd = toSync.filter((c) => !existingIds.has(c.id));
       return {
         ...prev,
         creationsByUser: {
@@ -1458,10 +1594,19 @@ export default function App() {
         updatedAt: Date.now(),
       };
     });
-    showNotice(
-      "success",
-      `已将 ${syncableLocalCards.length} 张本地自制卡片同步到「我的制作」`
-    );
+    void batchUpsertPersonalCardsDb(toSync)
+      .then(() => {
+        showNotice(
+          "success",
+          `已将 ${toSync.length} 张本地自制卡片同步到 SQLite「我的制作」`
+        );
+      })
+      .catch((err) => {
+        showNotice(
+          "error",
+          err instanceof Error ? `同步失败：${err.message}` : "同步失败"
+        );
+      });
   };
 
   const handleSaveLocalCardToCreations = (targetCard: VinylCardData) => {
@@ -1469,9 +1614,9 @@ export default function App() {
       openAuthModalWithIntent("stay", "请先登录后再保存至我的制作");
       return;
     }
+    const cleanCard = normalizeCard({ ...targetCard, updatedAt: Date.now() });
     setUserLibrary((prev) => {
       const existing = prev.creationsByUser[currentUser.id] ?? [];
-      const cleanCard = normalizeCard({ ...targetCard, updatedAt: Date.now() });
       const exists = existing.some((c) => c.id === cleanCard.id);
       const nextList = exists
         ? existing.map((c) => (c.id === cleanCard.id ? cleanCard : c))
@@ -1485,21 +1630,28 @@ export default function App() {
         updatedAt: Date.now(),
       };
     });
-    showNotice(
-      "success",
-      `已将《${targetCard.title || "未命名卡片"}》保存至「我的制作」`,
-      targetCard.coverUrl
-    );
+    void upsertPersonalCardDb(cleanCard)
+      .then(() => {
+        showNotice(
+          "success",
+          `已将《${targetCard.title || "未命名卡片"}》保存至「我的制作」`,
+          targetCard.coverUrl
+        );
+      })
+      .catch((err) => {
+        showNotice(
+          "error",
+          err instanceof Error ? `保存失败：${err.message}` : "保存到数据库失败"
+        );
+      });
   };
 
   const handleConfirmUploadCard = (
     sourceCard: VinylCardData,
-    duplicateMatch: CommunityCardEntry | null
+    _duplicateMatch: CommunityCardEntry | null
   ) => {
     if (!currentUser) return;
     const now = Date.now();
-    const authorNickname = currentUser.nickname || currentUser.username;
-    const needsReview = Boolean(duplicateMatch);
     const normalizedCard = stripCardForCommunity(
       normalizeCard({
         ...sourceCard,
@@ -1513,234 +1665,97 @@ export default function App() {
       })
     );
     const albumTitle = normalizedCard.title || "未命名专辑";
-    const dupCatalog =
-      duplicateMatch?.card.catalogNumber?.trim() ||
-      normalizedCard.catalogNumber?.trim() ||
-      undefined;
 
-    const newEntry: CommunityCardEntry = {
-      id: `community-user-${currentUser.id}-${now}-${Math.random().toString(36).slice(2, 6)}`,
-      authorId: currentUser.id,
-      authorName: authorNickname,
-      authorTitleTier: resolveUserTitleTier(currentUser),
-      sourceCardId: sourceCard.id,
-      publishedAt: now,
-      reviewStatus: needsReview ? "pending" : "approved",
-      duplicateOfEntryId: duplicateMatch?.id,
-      duplicateCatalogNumber: dupCatalog,
-      card: normalizedCard,
-    };
-
-    const newMails: SystemNotificationMessage[] = [];
-    if (needsReview) {
-      newMails.push({
-        id: `mail-user-pending-${now}-${Math.random().toString(36).slice(2, 6)}`,
-        recipientUserId: currentUser.id,
-        type: "upload_pending_notice",
-        subject: `已发送管理员审核提醒：《${albumTitle}》`,
-        senderName: "VinylCard 审核中心",
-        previewText: `编号 ${dupCatalog || "—"} 与社区现有卡片重合，系统已发送给管理员账户核验。`,
-        body: `你好 ${authorNickname}：\n\n你提交的《${albumTitle}》（唱片编号：${dupCatalog || "未填写"}）因与卡片社区现有条目存在相同编号，已自动转发至管理员账户进行人工核验。\n\n在审核完成前，你可以在「我的卡片 → 我的上传 → 审核中」查看状态。管理员审核通过或驳回后，系统将第一时间向你发送结果通知邮件。`,
-        createdAt: now,
-        read: false,
-        relatedEntryId: newEntry.id,
-        relatedCardSnapshot: normalizedCard,
-        duplicateOfEntryId: duplicateMatch?.id,
-        duplicateCatalogNumber: dupCatalog,
+    void submitCommunityCardDb(normalizedCard, sourceCard.id)
+      .then((res) => {
+        const createdEntry = {
+          ...res.entry,
+          card: res.entry.card ? normalizeCard(res.entry.card) : normalizedCard,
+        };
+        const needsReview = createdEntry.reviewStatus === "pending";
+        setUserLibrary((prev) => ({
+          ...prev,
+          communityUploads: [
+            createdEntry,
+            ...prev.communityUploads.filter((u) => u.id !== createdEntry.id),
+          ],
+          notifications: [
+            ...(res.notifications || []),
+            ...prev.notifications,
+          ],
+          updatedAt: Date.now(),
+        }));
+        setUploadModalOpen(false);
+        setUploadPreselectCardId(null);
+        void syncMyLibraryFromDb(currentUser);
+        showNotice(
+          needsReview ? "info" : "success",
+          needsReview
+            ? `《${albumTitle}》编号与社区库重复，已发送管理员审核提醒，可在「通知信息」或「我的上传」查看`
+            : `已上传《${albumTitle}》至卡片社区，并已发送上线通知`,
+          sourceCard.coverUrl
+        );
+      })
+      .catch((err) => {
+        showNotice(
+          "error",
+          err instanceof Error ? err.message : "上传至卡片社区失败"
+        );
       });
-      newMails.push({
-        id: `mail-admin-review-${now}-${Math.random().toString(36).slice(2, 6)}`,
-        recipientUserId: "__admins__",
-        type: "admin_review_request",
-        subject: `【用户审核邮件】${authorNickname} 投稿《${albumTitle}》`,
-        senderName: `${authorNickname} (@${currentUser.username})`,
-        previewText: `唱片编号 ${dupCatalog || "—"} 与社区已有卡片重合，点击查看完整卡片信息、档案文件并进入编辑器审核。`,
-        body: `管理员你好：\n\n用户 ${authorNickname}（@${currentUser.username}）提交了卡片《${albumTitle}》至卡片社区。系统检测到该卡片的唱片编号（${dupCatalog || "—"}）与社区已有作品重合，需要管理员核验版本差异后决定是否上线。\n\n下方已附带该卡片的完整元数据、正背面预览、原始档案文件及「进入编辑器仔细查看」入口，确认无误后可直接通过上线或填写理由驳回。`,
-        createdAt: now,
-        read: false,
-        relatedEntryId: newEntry.id,
-        relatedCardSnapshot: normalizedCard,
-        applicantUserId: currentUser.id,
-        applicantName: authorNickname,
-        duplicateOfEntryId: duplicateMatch?.id,
-        duplicateCatalogNumber: dupCatalog,
-      });
-    } else {
-      newMails.push({
-        id: `mail-user-approved-${now}-${Math.random().toString(36).slice(2, 6)}`,
-        recipientUserId: currentUser.id,
-        type: "upload_approved",
-        subject: `审核通过通知：《${albumTitle}》已在卡片社区上线`,
-        senderName: "VinylCard 审核中心",
-        previewText: `你上传的《${albumTitle}》已通过核验并上线至卡片社区。`,
-        body: `你好 ${authorNickname}：\n\n恭喜！你上传的唱片档案卡片《${albumTitle}》已通过校验并在「卡片社区」正式上线，所有访客与藏家现可浏览、使用模板或收藏该卡片。`,
-        createdAt: now,
-        read: false,
-        relatedEntryId: newEntry.id,
-        relatedCardSnapshot: normalizedCard,
-      });
-    }
-
-    setUserLibrary((prev) => ({
-      ...prev,
-      communityUploads: [newEntry, ...prev.communityUploads],
-      notifications: [...newMails, ...prev.notifications],
-      updatedAt: now,
-    }));
-    setUploadModalOpen(false);
-    setUploadPreselectCardId(null);
-    showNotice(
-      needsReview ? "info" : "success",
-      needsReview
-        ? `《${albumTitle}》编号与社区库重复，已发送管理员审核提醒，可在「通知信息」或「我的上传」查看`
-        : `已上传《${albumTitle}》至卡片社区，并已发送上线通知邮件`,
-      sourceCard.coverUrl
-    );
   };
 
   const handleApproveUpload = (entryId: string, note?: string) => {
     if (!currentUser || currentUser.role !== "admin") return;
-    const now = Date.now();
-    const adminName = currentUser.nickname || currentUser.username;
     const target = userLibrary.communityUploads.find((u) => u.id === entryId);
     const albumTitle = target?.card.title || "未命名专辑";
-    const cleanNote = note?.trim() || undefined;
 
-    const approveMail: SystemNotificationMessage | null = target?.authorId
-      ? {
-          id: `mail-approve-${now}-${Math.random().toString(36).slice(2, 6)}`,
-          recipientUserId: target.authorId,
-          type: "upload_approved",
-          subject: `审核通过通知：《${albumTitle}》已通过审核并上线`,
-          senderName: `社区管理员 · ${adminName}`,
-          previewText: cleanNote
-            ? `审核通过 · ${cleanNote}`
-            : `你提交的《${albumTitle}》已通过管理员审核，现已在卡片社区公开展示。`,
-          body: `你好 ${target.authorName}：\n\n管理员（${adminName}）已核验你提交的《${albumTitle}》（编号：${target.duplicateCatalogNumber || target.card.catalogNumber || "—"}），审核结论为：通过并上线。${cleanNote ? `\n\n审核备注：${cleanNote}` : ""}\n\n你的作品现已在「卡片社区」中正式显示。`,
-          createdAt: now,
-          read: false,
-          relatedEntryId: entryId,
-          relatedCardSnapshot: target.card,
-          reviewNote: cleanNote,
-        }
-      : null;
-
-    setUserLibrary((prev) => ({
-      ...prev,
-      communityUploads: prev.communityUploads.map((u) =>
-        u.id === entryId
-          ? {
-              ...u,
-              reviewStatus: "approved",
-              reviewedAt: now,
-              reviewedBy: adminName,
-              reviewNote: cleanNote,
-            }
-          : u
-      ),
-      notifications: [
-        ...(approveMail ? [approveMail] : []),
-        ...prev.notifications.map((n) =>
-          n.relatedEntryId === entryId && n.type === "admin_review_request"
-            ? { ...n, read: true }
-            : n
-        ),
-      ],
-      updatedAt: now,
-    }));
-    showNotice(
-      "success",
-      `已通过《${albumTitle}》的审核并上线至卡片社区`,
-      target?.card.coverUrl
-    );
+    void reviewCommunityCardDb(entryId, "approved", note)
+      .then(() => {
+        void syncMyLibraryFromDb(currentUser);
+        showNotice(
+          "success",
+          `已通过《${albumTitle}》的审核并上线至卡片社区`,
+          target?.card.coverUrl
+        );
+      })
+      .catch((err) => {
+        showNotice("error", err instanceof Error ? err.message : "审核操作失败");
+      });
   };
 
   const handleAdminDeleteCommunityCard = (entry: CommunityCardEntry) => {
     if (!currentUser || currentUser.role !== "admin") return;
-    const now = Date.now();
     const albumTitle = entry.card.title || "未命名专辑";
-    setUserLibrary((prev) => ({
-      ...prev,
-      communityUploads: prev.communityUploads.filter((u) => u.id !== entry.id),
-      deletedCommunityIds: prev.deletedCommunityIds.includes(entry.id)
-        ? prev.deletedCommunityIds
-        : [entry.id, ...prev.deletedCommunityIds],
-      updatedAt: now,
-    }));
-    showNotice("info", `已从卡片社区删除《${albumTitle}》`);
+    void deleteCommunityCardDb(entry.id)
+      .then(() => {
+        setUserLibrary((prev) => ({
+          ...prev,
+          communityUploads: prev.communityUploads.filter((u) => u.id !== entry.id),
+          deletedCommunityIds: prev.deletedCommunityIds.includes(entry.id)
+            ? prev.deletedCommunityIds
+            : [entry.id, ...prev.deletedCommunityIds],
+          updatedAt: Date.now(),
+        }));
+        showNotice("info", `已从卡片社区删除《${albumTitle}》`);
+      })
+      .catch((err) => {
+        showNotice("error", err instanceof Error ? err.message : "删除失败");
+      });
   };
 
   const handleRejectUpload = (entryId: string, note: string) => {
     if (!currentUser || currentUser.role !== "admin") return;
-    const now = Date.now();
-    const adminName = currentUser.nickname || currentUser.username;
     const target = userLibrary.communityUploads.find((u) => u.id === entryId);
     const albumTitle = target?.card.title || "未命名专辑";
-    const cleanNote =
-      note.trim() || "专辑编号与社区已有卡片重复，请核对版本或编号后重新提交。";
 
-    const rejectMail: SystemNotificationMessage | null = target?.authorId
-      ? {
-          id: `mail-reject-${now}-${Math.random().toString(36).slice(2, 6)}`,
-          recipientUserId: target.authorId,
-          type: "upload_rejected",
-          subject: `审核驳回通知：《${albumTitle}》未通过社区上线审核`,
-          senderName: `社区管理员 · ${adminName}`,
-          previewText: `驳回理由：${cleanNote}`,
-          body: `你好 ${target.authorName}：\n\n很抱歉，管理员（${adminName}）在核验你提交的《${albumTitle}》后未能批准其上线至卡片社区。\n\n驳回原因：${cleanNote}\n\n你可以点击下方「在编辑器中打开」修改版本或唱片编号信息后，重新从「我的制作」提交上传。`,
-          createdAt: now,
-          read: false,
-          relatedEntryId: entryId,
-          relatedCardSnapshot: target.card,
-          reviewNote: cleanNote,
-        }
-      : null;
-
-    setUserLibrary((prev) => ({
-      ...prev,
-      communityUploads: prev.communityUploads.map((u) =>
-        u.id === entryId
-          ? {
-              ...u,
-              reviewStatus: "rejected",
-              reviewedAt: now,
-              reviewedBy: adminName,
-              reviewNote: cleanNote,
-            }
-          : u
-      ),
-      notifications: [
-        ...(rejectMail ? [rejectMail] : []),
-        ...prev.notifications.map((n) =>
-          n.relatedEntryId === entryId && n.type === "admin_review_request"
-            ? { ...n, read: true }
-            : n
-        ),
-      ],
-      updatedAt: now,
-    }));
-    showNotice("info", `已驳回《${albumTitle}》的社区上传申请并发送驳回通知`);
-  };
-
-  const handleSendWelcomeEmail = (newUser: UserProfile) => {
-    const now = Date.now();
-    const displayName = newUser.nickname || newUser.username;
-    const welcomeMail: SystemNotificationMessage = {
-      id: `mail-welcome-${newUser.id}-${now}`,
-      recipientUserId: newUser.id,
-      type: "welcome",
-      subject: `欢迎加入 VinylCard，${displayName}`,
-      senderName: "VinylCard 系统中心",
-      previewText: `账号 @${newUser.username} 已激活，现在可以同步「我的制作」、发布卡片至社区并收藏喜爱作品。`,
-      body: `你好 ${displayName}：\n\n欢迎注册成为 VinylCard 唱片档案创作者！\n\n现在你可以使用以下个人空间功能：\n1. 我的制作：自动归档你编辑并保存的黑胶 LP 与 CD 唱片档案卡片。\n2. 我的上传：将个人制作署名投稿至「卡片社区」，并在上传后实时追踪审核提醒与结果。\n3. 我的收藏：在「卡片社区」随时收藏其他藏家的优质卡片，无需占用本地浏览器缓存。\n\n祝你在 VinylCard 记录更多珍贵的实体音乐记忆！`,
-      createdAt: now,
-      read: false,
-    };
-    setUserLibrary((prev) => ({
-      ...prev,
-      notifications: [welcomeMail, ...prev.notifications],
-      updatedAt: now,
-    }));
+    void reviewCommunityCardDb(entryId, "rejected", note)
+      .then(() => {
+        void syncMyLibraryFromDb(currentUser);
+        showNotice("info", `已驳回《${albumTitle}》的社区上传申请并发送驳回通知`);
+      })
+      .catch((err) => {
+        showNotice("error", err instanceof Error ? err.message : "驳回操作失败");
+      });
   };
 
   const handleMarkNotificationRead = (id: string) => {
@@ -1755,6 +1770,9 @@ export default function App() {
         updatedAt: Date.now(),
       };
     });
+    if (currentUser) {
+      void markNotificationReadDb(id).catch(() => {});
+    }
   };
 
   const handleMarkAllNotificationsRead = () => {
@@ -1766,6 +1784,7 @@ export default function App() {
       ),
       updatedAt: Date.now(),
     }));
+    void markAllNotificationsReadDb().catch(() => {});
   };
 
   const handleDeleteNotification = (id: string) => {
@@ -1774,6 +1793,9 @@ export default function App() {
       notifications: prev.notifications.filter((n) => n.id !== id),
       updatedAt: Date.now(),
     }));
+    if (currentUser) {
+      void deleteNotificationDb(id).catch(() => {});
+    }
     showNotice("info", "已删除该通知邮件");
   };
 
@@ -1782,59 +1804,62 @@ export default function App() {
       openAuthModalWithIntent("stay", "请先登录后再收藏社区卡片");
       return;
     }
-    const now = Date.now();
-    const existingList = userLibrary.favoritesByUser[currentUser.id] ?? [];
-    const alreadyFavorited = existingList.some((f) => f.entryId === entry.id);
-
-    if (alreadyFavorited) {
-      setUserLibrary((prev) => ({
-        ...prev,
-        favoritesByUser: {
-          ...prev.favoritesByUser,
-          [currentUser.id]: (prev.favoritesByUser[currentUser.id] ?? []).filter(
-            (f) => f.entryId !== entry.id
-          ),
-        },
-        updatedAt: now,
-      }));
-      showNotice(
-        "info",
-        `已从「我的收藏」移除《${entry.card.title || "未命名专辑"}》`
-      );
-      return;
-    }
-
-    const favItem: FavoriteCommunityEntry = {
-      entryId: entry.id,
-      authorId: entry.authorId,
-      authorName: entry.authorName,
-      authorTitleTier:
-        entry.authorTitleTier ??
-        resolveUserTitleTier({
+    void toggleFavoriteDb(entry.id)
+      .then((res) => {
+        const now = res.favoritedAt || Date.now();
+        if (!res.favorited) {
+          setUserLibrary((prev) => ({
+            ...prev,
+            favoritesByUser: {
+              ...prev.favoritesByUser,
+              [currentUser.id]: (prev.favoritesByUser[currentUser.id] ?? []).filter(
+                (f) => f.entryId !== entry.id
+              ),
+            },
+            updatedAt: now,
+          }));
+          showNotice(
+            "info",
+            `已从「我的收藏」移除《${entry.card.title || "未命名专辑"}》`
+          );
+          return;
+        }
+        const favItem: FavoriteCommunityEntry = {
+          entryId: entry.id,
           authorId: entry.authorId,
           authorName: entry.authorName,
-        }),
-      publishedAt: entry.publishedAt,
-      favoritedAt: now,
-      card: normalizeCard({ ...entry.card }),
-    };
-
-    setUserLibrary((prev) => ({
-      ...prev,
-      favoritesByUser: {
-        ...prev.favoritesByUser,
-        [currentUser.id]: [
-          favItem,
-          ...(prev.favoritesByUser[currentUser.id] ?? []),
-        ],
-      },
-      updatedAt: now,
-    }));
-    showNotice(
-      "success",
-      `已收藏《${entry.card.title || "未命名专辑"}》至「我的收藏」（无需下载到本地）`,
-      entry.card.coverUrl
-    );
+          authorTitleTier:
+            entry.authorTitleTier ??
+            resolveUserTitleTier({
+              authorId: entry.authorId,
+              authorName: entry.authorName,
+            }),
+          publishedAt: entry.publishedAt,
+          favoritedAt: now,
+          card: normalizeCard({ ...entry.card }),
+        };
+        setUserLibrary((prev) => ({
+          ...prev,
+          favoritesByUser: {
+            ...prev.favoritesByUser,
+            [currentUser.id]: [
+              favItem,
+              ...(prev.favoritesByUser[currentUser.id] ?? []).filter(
+                (f) => f.entryId !== entry.id
+              ),
+            ],
+          },
+          updatedAt: now,
+        }));
+        showNotice(
+          "success",
+          `已收藏《${entry.card.title || "未命名专辑"}》至「我的收藏」`,
+          entry.card.coverUrl
+        );
+      })
+      .catch((err) => {
+        showNotice("error", err instanceof Error ? err.message : "收藏操作失败");
+      });
   };
 
   const handleAddCommunitySupplement = (
@@ -1848,34 +1873,28 @@ export default function App() {
     }
     const cleanContent = content.trim();
     if (!cleanContent) return;
-    const now = Date.now();
-    const authorName = currentUser.nickname || currentUser.username;
-    const newSupplement: CommunitySupplementEntry = {
-      id: `supp-${now}-${Math.random().toString(36).slice(2, 7)}`,
-      entryId: entry.id,
-      category,
-      content: cleanContent,
-      authorId: currentUser.id,
-      authorName,
-      authorTitleTier: resolveUserTitleTier(currentUser),
-      createdAt: now,
-    };
-    setUserLibrary((prev) => ({
-      ...prev,
-      communitySupplementsByEntry: {
-        ...prev.communitySupplementsByEntry,
-        [entry.id]: [
-          newSupplement,
-          ...(prev.communitySupplementsByEntry[entry.id] ?? []),
-        ],
-      },
-      updatedAt: now,
-    }));
-    showNotice(
-      "success",
-      `已为《${entry.card.title || "未命名专辑"}》添加补充词条`,
-      entry.card.coverUrl
-    );
+    void addSupplementDb(entry.id, category, cleanContent)
+      .then((res) => {
+        setUserLibrary((prev) => ({
+          ...prev,
+          communitySupplementsByEntry: {
+            ...prev.communitySupplementsByEntry,
+            [entry.id]: [
+              res.supplement,
+              ...(prev.communitySupplementsByEntry[entry.id] ?? []),
+            ],
+          },
+          updatedAt: Date.now(),
+        }));
+        showNotice(
+          "success",
+          `已为《${entry.card.title || "未命名专辑"}》添加补充词条`,
+          entry.card.coverUrl
+        );
+      })
+      .catch((err) => {
+        showNotice("error", err instanceof Error ? err.message : "添加补充词条失败");
+      });
   };
 
   const handleDeleteCommunitySupplement = (
@@ -1883,29 +1902,28 @@ export default function App() {
     supplementId: string
   ) => {
     if (!currentUser) return;
-    setUserLibrary((prev) => {
-      const list = prev.communitySupplementsByEntry[entryId] ?? [];
-      const target = list.find((s) => s.id === supplementId);
-      if (
-        !target ||
-        (currentUser.role !== "admin" && target.authorId !== currentUser.id)
-      ) {
-        return prev;
-      }
-      const nextList = list.filter((s) => s.id !== supplementId);
-      const nextMap = { ...prev.communitySupplementsByEntry };
-      if (nextList.length === 0) {
-        delete nextMap[entryId];
-      } else {
-        nextMap[entryId] = nextList;
-      }
-      return {
-        ...prev,
-        communitySupplementsByEntry: nextMap,
-        updatedAt: Date.now(),
-      };
-    });
-    showNotice("info", "已删除该补充词条");
+    void deleteSupplementDb(supplementId)
+      .then(() => {
+        setUserLibrary((prev) => {
+          const list = prev.communitySupplementsByEntry[entryId] ?? [];
+          const nextList = list.filter((s) => s.id !== supplementId);
+          const nextMap = { ...prev.communitySupplementsByEntry };
+          if (nextList.length === 0) {
+            delete nextMap[entryId];
+          } else {
+            nextMap[entryId] = nextList;
+          }
+          return {
+            ...prev,
+            communitySupplementsByEntry: nextMap,
+            updatedAt: Date.now(),
+          };
+        });
+        showNotice("info", "已删除该补充词条");
+      })
+      .catch((err) => {
+        showNotice("error", err instanceof Error ? err.message : "删除词条失败");
+      });
   };
 
   const handleLoadPreset = (preset: "adventure" | "blank") => {
@@ -2374,32 +2392,43 @@ export default function App() {
                     },
                     updatedAt: Date.now(),
                   }));
+                  void deletePersonalCardDb(id).catch(() => {});
                   showNotice("info", "已从「我的制作」移除该卡片");
                 }}
                 onRemoveUpload={(entryId) => {
                   if (!currentUser) return;
-                  setUserLibrary((prev) => ({
-                    ...prev,
-                    communityUploads: prev.communityUploads.filter(
-                      (u) => !(u.id === entryId && u.authorId === currentUser.id)
-                    ),
-                    updatedAt: Date.now(),
-                  }));
-                  showNotice("info", "已从卡片社区撤回该上传卡片");
+                  void deleteCommunityCardDb(entryId)
+                    .then(() => {
+                      setUserLibrary((prev) => ({
+                        ...prev,
+                        communityUploads: prev.communityUploads.filter(
+                          (u) => !(u.id === entryId && u.authorId === currentUser.id)
+                        ),
+                        updatedAt: Date.now(),
+                      }));
+                      showNotice("info", "已从卡片社区撤回该上传卡片");
+                    })
+                    .catch((err) => {
+                      showNotice("error", err instanceof Error ? err.message : "撤回失败");
+                    });
                 }}
                 onRemoveFavorite={(entryId) => {
                   if (!currentUser) return;
-                  setUserLibrary((prev) => ({
-                    ...prev,
-                    favoritesByUser: {
-                      ...prev.favoritesByUser,
-                      [currentUser.id]: (
-                        prev.favoritesByUser[currentUser.id] ?? []
-                      ).filter((f) => f.entryId !== entryId),
-                    },
-                    updatedAt: Date.now(),
-                  }));
-                  showNotice("info", "已取消收藏");
+                  void toggleFavoriteDb(entryId)
+                    .then(() => {
+                      setUserLibrary((prev) => ({
+                        ...prev,
+                        favoritesByUser: {
+                          ...prev.favoritesByUser,
+                          [currentUser.id]: (
+                            prev.favoritesByUser[currentUser.id] ?? []
+                          ).filter((f) => f.entryId !== entryId),
+                        },
+                        updatedAt: Date.now(),
+                      }));
+                      showNotice("info", "已取消收藏");
+                    })
+                    .catch(() => {});
                 }}
                 onBatchDeleteLocalCards={(ids) => {
                   const idSet = new Set(ids);
@@ -2419,22 +2448,38 @@ export default function App() {
                     },
                     updatedAt: Date.now(),
                   }));
+                  void Promise.allSettled(ids.map((id) => deletePersonalCardDb(id)));
                   showNotice("info", `已批量删除 ${ids.length} 张制作卡片`);
                 }}
                 onBatchRemoveUploads={(entryIds) => {
                   if (!currentUser) return;
-                  const idSet = new Set(entryIds);
-                  setUserLibrary((prev) => ({
-                    ...prev,
-                    communityUploads: prev.communityUploads.filter(
-                      (u) => !(idSet.has(u.id) && u.authorId === currentUser.id)
-                    ),
-                    updatedAt: Date.now(),
-                  }));
-                  showNotice(
-                    "info",
-                    `已批量删除 ${entryIds.length} 张上传卡片（社区对应卡片已同步移除）`
-                  );
+                  void Promise.allSettled(entryIds.map((entryId) => deleteCommunityCardDb(entryId)))
+                    .then((results) => {
+                      const deletedIds = new Set(
+                        entryIds.filter((_, idx) => results[idx]?.status === "fulfilled")
+                      );
+                      const failedCount = entryIds.length - deletedIds.size;
+                      if (deletedIds.size > 0) {
+                        setUserLibrary((prev) => ({
+                          ...prev,
+                          communityUploads: prev.communityUploads.filter(
+                            (u) => !(deletedIds.has(u.id) && u.authorId === currentUser.id)
+                          ),
+                          updatedAt: Date.now(),
+                        }));
+                      }
+                      if (failedCount > 0) {
+                        showNotice(
+                          "error",
+                          `已删除 ${deletedIds.size} 张上传卡片，${failedCount} 张删除失败`
+                        );
+                      } else {
+                        showNotice(
+                          "info",
+                          `已批量删除 ${deletedIds.size} 张上传卡片（社区对应卡片已同步移除）`
+                        );
+                      }
+                    });
                 }}
                 onBatchRemoveFavorites={(entryIds) => {
                   if (!currentUser) return;
@@ -2449,6 +2494,7 @@ export default function App() {
                     },
                     updatedAt: Date.now(),
                   }));
+                  void Promise.allSettled(entryIds.map((entryId) => toggleFavoriteDb(entryId)));
                   showNotice("info", `已批量取消收藏 ${entryIds.length} 张卡片`);
                 }}
                 onGoCommunity={() => setActiveTab("community")}
@@ -2481,8 +2527,14 @@ export default function App() {
                 onExportSingleCard={(target) => void handleExportSingleCardArchive(target)}
                 onApproveUpload={handleApproveUpload}
                 onRejectUpload={handleRejectUpload}
-                onUserChange={setCurrentUser}
+                onUserChange={(nextUser) => {
+                  setCurrentUser(nextUser);
+                  if (nextUser) {
+                    void syncCommunityFromDb();
+                  }
+                }}
                 onLogout={() => {
+                  void logoutDbAccount().catch(() => {});
                   logoutCurrentUser();
                   setCurrentUser(null);
                   setActiveTab("edit");
@@ -3149,12 +3201,10 @@ export default function App() {
       <AuthModal
         open={authModalOpen}
         onClose={() => setAuthModalOpen(false)}
-        onSuccess={(user, noticeMessage, isNewRegistration) => {
+        onSuccess={(user, noticeMessage) => {
           setCurrentUser(user);
           setAuthModalOpen(false);
-          if (isNewRegistration && user.role !== "admin") {
-            handleSendWelcomeEmail(user);
-          }
+          void syncMyLibraryFromDb(user);
           if (authIntent === "account") {
             setActiveTab("account");
           } else if (authIntent === "upload") {

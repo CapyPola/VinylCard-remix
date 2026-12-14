@@ -5,6 +5,75 @@ import {
   type UserTitleTier,
 } from "../types/user";
 
+export const STRICT_USERNAME_REGEX = /^[a-z0-9]{6,12}$/;
+export const STRICT_EMAIL_REGEX =
+  /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*\.[a-zA-Z]{2,}$/;
+
+export function validateUsernameFormat(raw: string): string | null {
+  const val = raw.trim();
+  if (!val) return "请输入用户名";
+  if (!STRICT_USERNAME_REGEX.test(val)) {
+    return "用户名必须为 6-12 位小写字母和数字组合";
+  }
+  return null;
+}
+
+export function validateNicknameFormat(raw: string): string | null {
+  const val = raw.trim();
+  if (!val) return "请输入用户昵称";
+  if (val.length < 2 || val.length > 24) {
+    return "用户昵称长度需为 2-24 个字符";
+  }
+  return null;
+}
+
+export function validateEmailFormat(raw: string): string | null {
+  const val = raw.trim().toLowerCase();
+  if (!val) return "请输入邮箱地址";
+  if (val.length > 120 || !STRICT_EMAIL_REGEX.test(val)) {
+    return "邮箱格式不正确，请输入真实有效的邮箱地址";
+  }
+  const [local, domain] = val.split("@");
+  if (!local || !domain || local.startsWith(".") || local.endsWith(".") || local.includes("..") || domain.includes("..")) {
+    return "邮箱格式不正确，请输入真实有效的邮箱地址";
+  }
+  return null;
+}
+
+let cachedPublicAuthorsById: Record<string, UserProfile> = {};
+
+export function setPublicAuthorsCache(
+  authorsById: Record<
+    string,
+    {
+      id: string;
+      nickname: string;
+      bio: string;
+      avatarUrl: string;
+      role: "admin" | "member" | "collector";
+      titleTier: UserTitleTier;
+    }
+  >
+): void {
+  const next: Record<string, UserProfile> = {};
+  for (const [id, info] of Object.entries(authorsById)) {
+    next[id] = {
+      id: info.id,
+      username: "",
+      nickname: info.nickname || "社区用户",
+      email: "",
+      bio: info.bio || "",
+      avatarUrl: info.avatarUrl || "",
+      role: info.role || "member",
+      titleTier: info.titleTier || "member",
+      createdAt: 0,
+      lastLoginAt: 0,
+      preferences: { ...DEFAULT_PREFERENCES },
+    };
+  }
+  cachedPublicAuthorsById = next;
+}
+
 const ACCOUNTS_STORAGE_KEY = "vinylcard_auth_accounts_v1";
 const SESSION_STORAGE_KEY = "vinylcard_auth_session_v1";
 
@@ -163,17 +232,24 @@ export function findPublicUserProfile(query: {
   userId?: string;
   authorName?: string;
 }): UserProfile | null {
+  if (query.userId && cachedPublicAuthorsById[query.userId]) {
+    return cachedPublicAuthorsById[query.userId];
+  }
+  const cleanName = (query.authorName ?? "").trim().toLowerCase();
+  if (cleanName) {
+    const liveMatch = Object.values(cachedPublicAuthorsById).find(
+      (p) => p.nickname.toLowerCase() === cleanName
+    );
+    if (liveMatch) return liveMatch;
+  }
   const accounts = readAccounts();
   if (query.userId) {
     const byId = accounts.find((a) => a.profile.id === query.userId);
     if (byId) return byId.profile;
   }
-  const cleanName = (query.authorName ?? "").trim().toLowerCase();
   if (cleanName) {
     const byName = accounts.find(
-      (a) =>
-        a.profile.username.toLowerCase() === cleanName ||
-        a.profile.nickname.toLowerCase() === cleanName
+      (a) => a.profile.nickname.toLowerCase() === cleanName
     );
     if (byName) return byName.profile;
   }

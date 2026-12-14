@@ -1,5 +1,6 @@
 import type { Express, NextFunction, Request, Response } from "express";
 import crypto from "node:crypto";
+import dns from "node:dns/promises";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -26,6 +27,108 @@ const ALLOWED_IMAGE_MIME_EXT: Record<string, string> = {
   "image/webp": "webp",
   "image/gif": "gif",
 };
+
+const STRICT_USERNAME_REGEX = /^[a-z0-9]{6,12}$/;
+const STRICT_EMAIL_REGEX =
+  /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*\.[a-zA-Z]{2,}$/;
+
+function validateEmailFormat(email: string): boolean {
+  if (!email || email.length > 120) return false;
+  if (!STRICT_EMAIL_REGEX.test(email)) return false;
+  const [local, domain] = email.split("@");
+  if (!local || !domain || local.length > 64 || domain.length > 253) return false;
+  if (local.startsWith(".") || local.endsWith(".") || local.includes("..")) return false;
+  if (domain.includes("..")) return false;
+  return true;
+}
+
+async function verifyEmailDomainDeliverable(
+  email: string
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const domain = email.split("@")[1]?.toLowerCase() || "";
+  if (!domain) {
+    return { ok: false, error: "邮箱域名无效" };
+  }
+  const timeoutPromise = new Promise<"timeout">((resolve) =>
+    setTimeout(() => resolve("timeout"), 2500)
+  );
+  try {
+    const mxResult = await Promise.race([dns.resolveMx(domain), timeoutPromise]);
+    if (mxResult === "timeout") {
+      // Allow valid-format emails if resolver is slow/offline rather than blocking real users.
+      return { ok: true };
+    }
+    if (Array.isArray(mxResult) && mxResult.length > 0) {
+      return { ok: true };
+    }
+  } catch (err) {
+    const code = (err as { code?: string })?.code;
+    if (code === "ENOTFOUND" || code === "ENODATA" || code === "NXDOMAIN") {
+      // Fallback check A/AAAA records (some smaller domains accept mail on A record)
+      try {
+        const aResult = await Promise.race([dns.resolve4(domain), timeoutPromise]);
+        if (aResult === "timeout") return { ok: true };
+        if (Array.isArray(aResult) && aResult.length > 0) return { ok: true };
+      } catch {
+        return { ok: false, error: "该邮箱域名不存在或无法接收邮件，请填写真实有效的邮箱" };
+      }
+      return { ok: false, error: "该邮箱域名不存在或无法接收邮件，请填写真实有效的邮箱" };
+    }
+    // Transient DNS failures (EAI_AGAIN, ESERVFAIL, etc.) should not break signup
+    return { ok: true };
+  }
+  return { ok: false, error: "该邮箱域名无法接收邮件，请填写真实有效的邮箱" };
+}
+
+function mapCommunityCardRow(r: Record<string, unknown>) {
+  return {
+    id: String(r.id),
+    authorId: r.author_id ? String(r.author_id) : undefined,
+    authorName: String(r.author_name || "社区用户"),
+    authorTitleTier: String(r.author_title_tier || "member"),
+    sourceCardId: r.source_card_id ? String(r.source_card_id) : undefined,
+    publishedAt: Number(r.published_at || 0),
+    reviewStatus: String(r.review_status || "approved"),
+    reviewNote: r.review_note ? String(r.review_note) : undefined,
+    reviewedAt: r.reviewed_at ? Number(r.reviewed_at) : undefined,
+    duplicateOfEntryId: r.duplicate_of_entry_id ? String(r.duplicate_of_entry_id) : undefined,
+    duplicateCatalogNumber: r.duplicate_catalog_number
+      ? String(r.duplicate_catalog_number)
+      : undefined,
+    card: sanitizeCardForCommunityServer(
+      (safeJsonParse(r.card_json, {}) as Record<string, unknown>) || {}
+    ),
+  };
+}
+
+function mapNotificationRow(r: Record<string, unknown>) {
+  const rawCard = r.related_card_json ? safeJsonParse(r.related_card_json, null) : null;
+  return {
+    id: String(r.id),
+    recipientUserId: String(r.recipient_user_id),
+    type: String(r.type),
+    subject: String(r.subject),
+    previewText: String(r.preview_text || ""),
+    body: String(r.body || ""),
+    senderName: String(r.sender_name || ""),
+    read: Number(r.is_read) === 1,
+    relatedEntryId: r.related_entry_id ? String(r.related_entry_id) : undefined,
+    relatedCardSnapshot:
+      rawCard && typeof rawCard === "object"
+        ? sanitizeCardForCommunityServer(rawCard as Record<string, unknown>)
+        : undefined,
+    applicantUserId: r.applicant_user_id ? String(r.applicant_user_id) : undefined,
+    applicantName: r.applicant_name ? String(r.applicant_name) : undefined,
+    duplicateOfEntryId: r.duplicate_of_entry_id
+      ? String(r.duplicate_of_entry_id)
+      : undefined,
+    duplicateCatalogNumber: r.duplicate_catalog_number
+      ? String(r.duplicate_catalog_number)
+      : undefined,
+    reviewNote: r.review_note ? String(r.review_note) : undefined,
+    createdAt: Number(r.created_at || 0),
+  };
+}
 
 interface DbUserRow {
   id: string;
@@ -611,53 +714,167 @@ export function registerDatabaseApi(app: Express): void {
     res.json({ ok: true, user: req.authUser ?? null });
   });
 
-  app.post("/api/db/auth/register", (req: Request, res: Response) => {
-    const username = String(req.body?.username || "").trim();
-    const nickname = String(req.body?.nickname || username).trim() || username;
-    const email = String(req.body?.email || "").trim();
-    const password = String(req.body?.password || "");
+  app.get("/api/db/auth/check-availability", (req: Request, res: Response) => {
+    const db = getDb();
+    const rawUsername = String(req.query.username || "").trim();
+    const rawNickname = String(req.query.nickname || "").trim();
+    const rawEmail = String(req.query.email || "").trim().toLowerCase();
+    const excludeUserId = String(req.query.excludeUserId || "").trim();
 
-    if (!/^[a-zA-Z0-9_.-]{3,24}$/.test(username)) {
-      res.status(400).json({ error: "用户名需为 3-24 位字母、数字或下划线" });
+    let usernameAvailable: boolean | undefined;
+    if (rawUsername) {
+      const existing = excludeUserId
+        ? db
+            .prepare("SELECT id FROM users WHERE LOWER(username) = LOWER(?) AND id != ?")
+            .get(rawUsername, excludeUserId)
+        : db
+            .prepare("SELECT id FROM users WHERE LOWER(username) = LOWER(?)")
+            .get(rawUsername);
+      usernameAvailable = !existing;
+    }
+
+    let nicknameAvailable: boolean | undefined;
+    if (rawNickname) {
+      const existing = excludeUserId
+        ? db
+            .prepare("SELECT id FROM users WHERE LOWER(nickname) = LOWER(?) AND id != ?")
+            .get(rawNickname, excludeUserId)
+        : db
+            .prepare("SELECT id FROM users WHERE LOWER(nickname) = LOWER(?)")
+            .get(rawNickname);
+      nicknameAvailable = !existing;
+    }
+
+    let emailAvailable: boolean | undefined;
+    if (rawEmail) {
+      const existing = excludeUserId
+        ? db
+            .prepare("SELECT id FROM users WHERE LOWER(email) = LOWER(?) AND id != ?")
+            .get(rawEmail, excludeUserId)
+        : db
+            .prepare("SELECT id FROM users WHERE LOWER(email) = LOWER(?)")
+            .get(rawEmail);
+      emailAvailable = !existing;
+    }
+
+    res.json({
+      ok: true,
+      usernameAvailable,
+      nicknameAvailable,
+      emailAvailable,
+    });
+  });
+
+  app.post("/api/db/auth/register", async (req: Request, res: Response) => {
+    const username = String(req.body?.username ?? "").trim();
+    const nickname = String(req.body?.nickname ?? "").trim();
+    const email = String(req.body?.email ?? "").trim().toLowerCase();
+    const password = String(req.body?.password ?? "");
+
+    if (!username) {
+      res.status(400).json({ field: "username", error: "请输入用户名" });
       return;
     }
-    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      res.status(400).json({ error: "邮箱格式不正确" });
+    if (!STRICT_USERNAME_REGEX.test(username)) {
+      res.status(400).json({
+        field: "username",
+        error: "用户名必须为 6-12 位小写字母和数字组合",
+      });
+      return;
+    }
+    if (!nickname) {
+      res.status(400).json({ field: "nickname", error: "请输入用户昵称" });
+      return;
+    }
+    if (nickname.length < 2 || nickname.length > 24) {
+      res.status(400).json({
+        field: "nickname",
+        error: "用户昵称长度需为 2-24 个字符",
+      });
+      return;
+    }
+    if (!email) {
+      res.status(400).json({ field: "email", error: "请输入邮箱地址" });
+      return;
+    }
+    if (!validateEmailFormat(email)) {
+      res.status(400).json({
+        field: "email",
+        error: "邮箱格式不正确，请输入真实有效的邮箱地址",
+      });
       return;
     }
     if (password.length < 6) {
-      res.status(400).json({ error: "密码长度至少需要 6 位" });
+      res.status(400).json({ field: "password", error: "密码长度至少需要 6 位" });
       return;
     }
 
     const db = getDb();
     const dupUser = db
-      .prepare("SELECT id FROM users WHERE username = ?")
+      .prepare("SELECT id FROM users WHERE LOWER(username) = LOWER(?)")
       .get(username) as { id: string } | undefined;
     if (dupUser) {
-      res.status(409).json({ error: "该用户名已被注册" });
+      res.status(409).json({
+        field: "username",
+        error: "该用户名已被注册，请更换其他用户名",
+      });
       return;
     }
-    if (email) {
-      const dupEmail = db
-        .prepare("SELECT id FROM users WHERE email = ?")
-        .get(email) as { id: string } | undefined;
-      if (dupEmail) {
-        res.status(409).json({ error: "该邮箱已被注册" });
-        return;
-      }
+    const dupNickname = db
+      .prepare("SELECT id FROM users WHERE LOWER(nickname) = LOWER(?)")
+      .get(nickname) as { id: string } | undefined;
+    if (dupNickname) {
+      res.status(409).json({
+        field: "nickname",
+        error: "该昵称已被使用，请更换其他昵称",
+      });
+      return;
+    }
+    const dupEmail = db
+      .prepare("SELECT id FROM users WHERE LOWER(email) = LOWER(?)")
+      .get(email) as { id: string } | undefined;
+    if (dupEmail) {
+      res.status(409).json({
+        field: "email",
+        error: "该邮箱已被注册，请更换其他邮箱",
+      });
+      return;
+    }
+
+    const mxCheck = await verifyEmailDomainDeliverable(email);
+    if (!mxCheck.ok) {
+      res.status(400).json({ field: "email", error: mxCheck.error });
+      return;
     }
 
     const now = Date.now();
     const id = `user-${now}-${crypto.randomBytes(3).toString("hex")}`;
-    db.prepare(
-      `INSERT INTO users (id, username, nickname, email, bio, avatar_url, role, title_tier, password_hash, created_at, last_login_at)
-       VALUES (?, ?, ?, ?, '', '', 'member', 'member', ?, ?, ?)`
-    ).run(id, username, nickname, email, hashPassword(password), now, now);
-    db.prepare(
-      `INSERT INTO user_preferences (user_id, default_format, default_paper_stock, auto_sync_archive, public_profile, updated_at)
-       VALUES (?, 'lp', 'crisp-white', 1, 1, ?)`
-    ).run(id, now);
+    try {
+      db.prepare(
+        `INSERT INTO users (id, username, nickname, email, bio, avatar_url, role, title_tier, password_hash, created_at, last_login_at)
+         VALUES (?, ?, ?, ?, '', '', 'member', 'member', ?, ?, ?)`
+      ).run(id, username, nickname, email, hashPassword(password), now, now);
+      db.prepare(
+        `INSERT INTO user_preferences (user_id, default_format, default_paper_stock, auto_sync_archive, public_profile, updated_at)
+         VALUES (?, 'lp', 'crisp-white', 1, 1, ?)`
+      ).run(id, now);
+      db.prepare(
+        `INSERT INTO notifications (id, recipient_user_id, type, subject, preview_text, body, sender_name, is_read, created_at)
+         VALUES (?, ?, 'welcome', ?, ?, ?, 'VinylCard 系统中心', 0, ?)`
+      ).run(
+        `mail-welcome-${id}-${now}`,
+        id,
+        `欢迎加入 VinylCard，${nickname}`,
+        `你的账号已激活，现在可以同步「我的制作」、发布卡片至社区并收藏喜爱作品。`,
+        `你好 ${nickname}：\n\n欢迎注册成为 VinylCard 唱片档案创作者！\n\n现在你可以使用以下个人空间功能：\n1. 我的制作：自动归档并云端同步你编辑的黑胶 LP 与 CD 唱片档案卡片。\n2. 我的上传：以你的昵称「${nickname}」署名投稿至「卡片社区」，并实时追踪审核通知。\n3. 我的收藏：在「卡片社区」随时收藏其他藏家的优质卡片。\n\n祝你在 VinylCard 记录更多珍贵的实体音乐记忆！`,
+        now
+      );
+    } catch {
+      res.status(409).json({
+        error: "用户名、昵称或邮箱已被占用，请更换后重试",
+      });
+      return;
+    }
 
     const { token } = createSessionForUser(id);
     setSessionCookie(req, res, token);
@@ -739,13 +956,15 @@ export function registerDatabaseApi(app: Express): void {
     res.json({ ok: true });
   });
 
-  app.patch("/api/db/auth/profile", requireAuth, (req: AuthRequest, res: Response) => {
+  app.patch("/api/db/auth/profile", requireAuth, async (req: AuthRequest, res: Response) => {
     const userId = req.authUser!.id;
     const db = getDb();
-    const nickname =
-      typeof req.body?.nickname === "string" ? req.body.nickname.trim().slice(0, 40) : null;
-    const email =
-      typeof req.body?.email === "string" ? req.body.email.trim().slice(0, 120) : null;
+    const current = db.prepare("SELECT * FROM users WHERE id = ?").get(userId) as unknown as DbUserRow;
+
+    const nicknameRaw =
+      typeof req.body?.nickname === "string" ? req.body.nickname.trim() : null;
+    const emailRaw =
+      typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : null;
     const bio =
       typeof req.body?.bio === "string" ? req.body.bio.trim().slice(0, 300) : null;
     const avatarUrl =
@@ -762,21 +981,86 @@ export function registerDatabaseApi(app: Express): void {
       }
     }
 
-    if (email !== null && email !== "" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      res.status(400).json({ error: "邮箱格式不正确" });
-      return;
+    if (nicknameRaw !== null) {
+      if (!nicknameRaw) {
+        res.status(400).json({ field: "nickname", error: "用户昵称不能为空" });
+        return;
+      }
+      if (nicknameRaw.length < 2 || nicknameRaw.length > 24) {
+        res.status(400).json({
+          field: "nickname",
+          error: "用户昵称长度需为 2-24 个字符",
+        });
+        return;
+      }
+      const dupNickname = db
+        .prepare("SELECT id FROM users WHERE LOWER(nickname) = LOWER(?) AND id != ?")
+        .get(nicknameRaw, userId) as { id: string } | undefined;
+      if (dupNickname) {
+        res.status(409).json({
+          field: "nickname",
+          error: "该昵称已被使用，请更换其他昵称",
+        });
+        return;
+      }
     }
 
-    const current = db.prepare("SELECT * FROM users WHERE id = ?").get(userId) as unknown as DbUserRow;
-    db.prepare(
-      `UPDATE users SET nickname = ?, email = ?, bio = ?, avatar_url = ? WHERE id = ?`
-    ).run(
-      nickname ?? current.nickname,
-      email ?? current.email,
-      bio ?? current.bio,
-      avatarUrl ?? current.avatar_url,
-      userId
-    );
+    if (emailRaw !== null) {
+      if (!emailRaw) {
+        res.status(400).json({ field: "email", error: "邮箱地址不能为空" });
+        return;
+      }
+      if (!validateEmailFormat(emailRaw)) {
+        res.status(400).json({
+          field: "email",
+          error: "邮箱格式不正确，请输入真实有效的邮箱地址",
+        });
+        return;
+      }
+      const dupEmail = db
+        .prepare("SELECT id FROM users WHERE LOWER(email) = LOWER(?) AND id != ?")
+        .get(emailRaw, userId) as { id: string } | undefined;
+      if (dupEmail) {
+        res.status(409).json({
+          field: "email",
+          error: "该邮箱已被注册，请更换其他邮箱",
+        });
+        return;
+      }
+      if (emailRaw !== (current.email || "").toLowerCase()) {
+        const mxCheck = await verifyEmailDomainDeliverable(emailRaw);
+        if (!mxCheck.ok) {
+          res.status(400).json({ field: "email", error: mxCheck.error });
+          return;
+        }
+      }
+    }
+
+    const nextNickname = nicknameRaw ?? current.nickname;
+    const nextEmail = emailRaw ?? current.email;
+    try {
+      db.prepare(
+        `UPDATE users SET nickname = ?, email = ?, bio = ?, avatar_url = ? WHERE id = ?`
+      ).run(
+        nextNickname,
+        nextEmail,
+        bio ?? current.bio,
+        avatarUrl ?? current.avatar_url,
+        userId
+      );
+      if (nicknameRaw !== null && nextNickname !== current.nickname) {
+        db.prepare(`UPDATE community_cards SET author_name = ? WHERE author_id = ?`).run(
+          nextNickname,
+          userId
+        );
+        db.prepare(
+          `UPDATE community_supplements SET author_name = ? WHERE author_id = ?`
+        ).run(nextNickname, userId);
+      }
+    } catch {
+      res.status(409).json({ error: "昵称或邮箱已被其他账号占用" });
+      return;
+    }
 
     if (req.body?.preferences && typeof req.body.preferences === "object") {
       const p = req.body.preferences as Record<string, unknown>;
@@ -899,7 +1183,80 @@ export function registerDatabaseApi(app: Express): void {
     });
   });
 
-  // ---------------- Community & Library API ----------------
+  // ---------------- Community & Personal Library SQLite API ----------------
+  app.get("/api/db/community/bootstrap", (req: AuthRequest, res: Response) => {
+    const db = getDb();
+    const isAdmin = req.authUser?.role === "admin";
+    const userId = req.authUser?.id;
+
+    const cardRows = isAdmin
+      ? (db
+          .prepare("SELECT * FROM community_cards ORDER BY published_at DESC")
+          .all() as Array<Record<string, unknown>>)
+      : userId
+        ? (db
+            .prepare(
+              `SELECT * FROM community_cards
+               WHERE review_status = 'approved' OR author_id = ?
+               ORDER BY published_at DESC`
+            )
+            .all(userId) as Array<Record<string, unknown>>)
+        : (db
+            .prepare(
+              "SELECT * FROM community_cards WHERE review_status = 'approved' ORDER BY published_at DESC"
+            )
+            .all() as Array<Record<string, unknown>>);
+
+    const suppRows = db
+      .prepare("SELECT * FROM community_supplements ORDER BY created_at DESC")
+      .all() as Array<Record<string, unknown>>;
+
+    const supplementsByEntry: Record<string, Array<Record<string, unknown>>> = {};
+    for (const r of suppRows) {
+      const entryId = String(r.entry_id);
+      if (!supplementsByEntry[entryId]) supplementsByEntry[entryId] = [];
+      supplementsByEntry[entryId].push({
+        id: String(r.id),
+        entryId,
+        category: String(r.category),
+        content: String(r.content),
+        authorId: r.author_id ? String(r.author_id) : undefined,
+        authorName: String(r.author_name || "社区用户"),
+        authorTitleTier: String(r.author_title_tier || "member"),
+        createdAt: Number(r.created_at || 0),
+      });
+    }
+
+    const deletedRows = db
+      .prepare("SELECT entry_id FROM deleted_community_ids ORDER BY deleted_at DESC")
+      .all() as Array<{ entry_id: string }>;
+
+    // Public profiles keyed by user id — strictly expose nickname/bio/avatar/role/tier (NO username/email)
+    const userRows = db
+      .prepare("SELECT id, nickname, bio, avatar_url, role, title_tier FROM users")
+      .all() as Array<Record<string, unknown>>;
+    const publicAuthorsById: Record<string, Record<string, unknown>> = {};
+    for (const u of userRows) {
+      const uid = String(u.id);
+      publicAuthorsById[uid] = {
+        id: uid,
+        nickname: String(u.nickname || "社区用户"),
+        bio: String(u.bio || ""),
+        avatarUrl: String(u.avatar_url || ""),
+        role: String(u.role || "member"),
+        titleTier: String(u.title_tier || "member"),
+      };
+    }
+
+    res.json({
+      ok: true,
+      communityUploads: cardRows.map(mapCommunityCardRow),
+      supplementsByEntry,
+      deletedCommunityIds: deletedRows.map((r) => r.entry_id),
+      publicAuthorsById,
+    });
+  });
+
   app.get("/api/db/community/cards", (_req: Request, res: Response) => {
     const db = getDb();
     const rows = db
@@ -907,25 +1264,7 @@ export function registerDatabaseApi(app: Express): void {
         `SELECT * FROM community_cards WHERE review_status = 'approved' ORDER BY published_at DESC`
       )
       .all() as Array<Record<string, unknown>>;
-
-    const entries = rows.map((r) => ({
-      id: r.id,
-      authorId: r.author_id || undefined,
-      authorName: r.author_name,
-      authorTitleTier: r.author_title_tier,
-      sourceCardId: r.source_card_id || undefined,
-      publishedAt: Number(r.published_at),
-      reviewStatus: r.review_status,
-      reviewNote: r.review_note || undefined,
-      reviewedAt: r.reviewed_at ? Number(r.reviewed_at) : undefined,
-      duplicateOfEntryId: r.duplicate_of_entry_id || undefined,
-      duplicateCatalogNumber: r.duplicate_catalog_number || undefined,
-      card: sanitizeCardForCommunityServer(
-        (safeJsonParse(r.card_json, {}) as Record<string, unknown>) || {}
-      ),
-    }));
-
-    res.json({ ok: true, entries });
+    res.json({ ok: true, entries: rows.map(mapCommunityCardRow) });
   });
 
   app.post("/api/db/community/cards", requireAuth, (req: AuthRequest, res: Response) => {
@@ -939,6 +1278,7 @@ export function registerDatabaseApi(app: Express): void {
     const catalogNumber = String(cleanCard.catalogNumber || "").trim();
     const normCat = catalogNumber.replace(/\s+/g, "").toUpperCase();
     const now = Date.now();
+    const authorNickname = (req.authUser!.nickname || req.authUser!.username || "社区用户").trim();
     const id = `community-user-${req.authUser!.id}-${now}-${crypto
       .randomBytes(2)
       .toString("hex")}`;
@@ -958,6 +1298,10 @@ export function registerDatabaseApi(app: Express): void {
     const artist = String(cleanCard.personnel || "").trim();
     const cardFormat = cleanCard.cardFormat === "cd" ? "cd" : "lp";
     const coverUrl = String(cleanCard.coverUrl || "").trim();
+    const sourceCardId = String(req.body?.sourceCardId || cleanCard.id || "");
+    const cleanCardJson = JSON.stringify(cleanCard);
+    const albumTitle = title || "未命名专辑";
+    const dupCatalog = duplicateEntry?.catalog_number || catalogNumber || null;
 
     db.prepare(
       `INSERT INTO community_cards
@@ -966,57 +1310,477 @@ export function registerDatabaseApi(app: Express): void {
     ).run(
       id,
       req.authUser!.id,
-      req.authUser!.nickname || req.authUser!.username,
+      authorNickname,
       req.authUser!.titleTier,
-      String(req.body?.sourceCardId || cleanCard.id || ""),
+      sourceCardId,
       title,
       artist,
       cardFormat,
       catalogNumber,
       coverUrl,
-      JSON.stringify(cleanCard),
+      cleanCardJson,
       reviewStatus,
       duplicateEntry?.id ?? null,
-      duplicateEntry?.catalog_number ?? (catalogNumber || null),
+      dupCatalog,
+      now
+    );
+
+    // Create notifications in SQLite (strictly displaying nickname)
+    const createdNotifications: Array<Record<string, unknown>> = [];
+    if (reviewStatus === "pending") {
+      const userMailId = `mail-user-pending-${now}-${crypto.randomBytes(2).toString("hex")}`;
+      const adminMailId = `mail-admin-review-${now}-${crypto.randomBytes(2).toString("hex")}`;
+      db.prepare(
+        `INSERT INTO notifications
+         (id, recipient_user_id, type, subject, preview_text, body, sender_name, is_read, related_entry_id, related_card_json, duplicate_of_entry_id, duplicate_catalog_number, created_at)
+         VALUES (?, ?, 'upload_pending_notice', ?, ?, ?, 'VinylCard 审核中心', 0, ?, ?, ?, ?, ?)`
+      ).run(
+        userMailId,
+        req.authUser!.id,
+        `已发送管理员审核提醒：《${albumTitle}》`,
+        `编号 ${dupCatalog || "—"} 与社区现有卡片重合，系统已发送给管理员账户核验。`,
+        `你好 ${authorNickname}：\n\n你提交的《${albumTitle}》（唱片编号：${dupCatalog || "未填写"}）因与卡片社区现有条目存在相同编号，已自动转发至管理员账户进行人工核验。\n\n管理员审核通过或驳回后，系统将第一时间向你发送结果通知。`,
+        id,
+        cleanCardJson,
+        duplicateEntry?.id ?? null,
+        dupCatalog,
+        now
+      );
+      db.prepare(
+        `INSERT INTO notifications
+         (id, recipient_user_id, type, subject, preview_text, body, sender_name, is_read, related_entry_id, related_card_json, applicant_user_id, applicant_name, duplicate_of_entry_id, duplicate_catalog_number, created_at)
+         VALUES (?, '__admins__', 'admin_review_request', ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        adminMailId,
+        `【用户审核邮件】${authorNickname} 投稿《${albumTitle}》`,
+        `唱片编号 ${dupCatalog || "—"} 与社区已有卡片重合，请核验版本差异。`,
+        `管理员你好：\n\n用户 ${authorNickname} 提交了卡片《${albumTitle}》至卡片社区。系统检测到该卡片的唱片编号（${dupCatalog || "—"}）与社区已有作品重合，请核验后决定通过上线或驳回。`,
+        authorNickname,
+        id,
+        cleanCardJson,
+        req.authUser!.id,
+        authorNickname,
+        duplicateEntry?.id ?? null,
+        dupCatalog,
+        now
+      );
+      const userMail = db.prepare("SELECT * FROM notifications WHERE id = ?").get(userMailId) as
+        | Record<string, unknown>
+        | undefined;
+      if (userMail) createdNotifications.push(mapNotificationRow(userMail));
+    } else {
+      const okMailId = `mail-user-approved-${now}-${crypto.randomBytes(2).toString("hex")}`;
+      db.prepare(
+        `INSERT INTO notifications
+         (id, recipient_user_id, type, subject, preview_text, body, sender_name, is_read, related_entry_id, related_card_json, created_at)
+         VALUES (?, ?, 'upload_approved', ?, ?, ?, 'VinylCard 审核中心', 0, ?, ?, ?)`
+      ).run(
+        okMailId,
+        req.authUser!.id,
+        `审核通过通知：《${albumTitle}》已在卡片社区上线`,
+        `你上传的《${albumTitle}》已通过核验并上线至卡片社区。`,
+        `你好 ${authorNickname}：\n\n你上传的唱片档案卡片《${albumTitle}》已通过校验并在「卡片社区」正式上线，所有访客与藏家现可浏览、使用模板或收藏该卡片。`,
+        id,
+        cleanCardJson,
+        now
+      );
+      const okMail = db.prepare("SELECT * FROM notifications WHERE id = ?").get(okMailId) as
+        | Record<string, unknown>
+        | undefined;
+      if (okMail) createdNotifications.push(mapNotificationRow(okMail));
+    }
+
+    const row = db
+      .prepare("SELECT * FROM community_cards WHERE id = ?")
+      .get(id) as Record<string, unknown>;
+
+    res.status(201).json({
+      ok: true,
+      entry: mapCommunityCardRow(row),
+      notifications: createdNotifications,
+    });
+  });
+
+  app.post("/api/db/community/cards/:id/review", requireAdmin, (req: AuthRequest, res: Response) => {
+    const db = getDb();
+    const entryId = String(req.params.id || "");
+    const decision = String(req.body?.decision || "");
+    const note = String(req.body?.note || "").trim();
+    if (decision !== "approved" && decision !== "rejected") {
+      res.status(400).json({ error: "无效的审核决定" });
+      return;
+    }
+    const target = db
+      .prepare("SELECT * FROM community_cards WHERE id = ?")
+      .get(entryId) as Record<string, unknown> | undefined;
+    if (!target) {
+      res.status(404).json({ error: "未找到待审核卡片" });
+      return;
+    }
+    const now = Date.now();
+    const adminName = (req.authUser!.nickname || req.authUser!.username || "管理员").trim();
+    const cleanNote =
+      note ||
+      (decision === "rejected"
+        ? "专辑编号与社区已有卡片重复，请核对版本或编号后重新提交。"
+        : "");
+    db.prepare(
+      `UPDATE community_cards SET review_status = ?, review_note = ?, reviewed_at = ? WHERE id = ?`
+    ).run(decision, cleanNote, now, entryId);
+    db.prepare(
+      `UPDATE notifications SET is_read = 1 WHERE related_entry_id = ? AND type = 'admin_review_request'`
+    ).run(entryId);
+
+    const authorId = String(target.author_id || "");
+    const authorName = String(target.author_name || "社区用户");
+    const albumTitle = String(target.title || "未命名专辑");
+    if (authorId) {
+      const mailId = `mail-${decision}-${now}-${crypto.randomBytes(2).toString("hex")}`;
+      db.prepare(
+        `INSERT INTO notifications
+         (id, recipient_user_id, type, subject, preview_text, body, sender_name, is_read, related_entry_id, related_card_json, review_note, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`
+      ).run(
+        mailId,
+        authorId,
+        decision === "approved" ? "upload_approved" : "upload_rejected",
+        decision === "approved"
+          ? `审核通过通知：《${albumTitle}》已通过审核并上线`
+          : `审核驳回通知：《${albumTitle}》未通过社区上线审核`,
+        decision === "approved"
+          ? cleanNote
+            ? `审核通过 · ${cleanNote}`
+            : `你提交的《${albumTitle}》已通过管理员审核，现已在卡片社区公开展示。`
+          : `驳回理由：${cleanNote}`,
+        decision === "approved"
+          ? `你好 ${authorName}：\n\n管理员（${adminName}）已核验你提交的《${albumTitle}》，审核结论为：通过并上线。${cleanNote ? `\n\n审核备注：${cleanNote}` : ""}`
+          : `你好 ${authorName}：\n\n很抱歉，管理员（${adminName}）未能批准你提交的《${albumTitle}》上线。\n\n驳回原因：${cleanNote}`,
+        `社区管理员 · ${adminName}`,
+        entryId,
+        String(target.card_json || "{}"),
+        cleanNote || null,
+        now
+      );
+    }
+
+    const updated = db
+      .prepare("SELECT * FROM community_cards WHERE id = ?")
+      .get(entryId) as Record<string, unknown>;
+    res.json({ ok: true, entry: mapCommunityCardRow(updated) });
+  });
+
+  app.delete("/api/db/community/cards/:id", requireAuth, (req: AuthRequest, res: Response) => {
+    const db = getDb();
+    const entryId = String(req.params.id || "");
+    if (!entryId) {
+      res.status(400).json({ error: "缺少条目 ID" });
+      return;
+    }
+    const existing = db
+      .prepare("SELECT author_id FROM community_cards WHERE id = ?")
+      .get(entryId) as { author_id: string } | undefined;
+
+    if (existing && req.authUser!.role !== "admin" && existing.author_id !== req.authUser!.id) {
+      res.status(403).json({ error: "无权删除他人的社区卡片" });
+      return;
+    }
+    if (!existing && req.authUser!.role !== "admin") {
+      res.status(403).json({ error: "仅管理员可移除内置示例卡片" });
+      return;
+    }
+
+    if (existing) {
+      db.prepare("DELETE FROM community_cards WHERE id = ?").run(entryId);
+      db.prepare("DELETE FROM community_supplements WHERE entry_id = ?").run(entryId);
+      db.prepare("DELETE FROM community_favorites WHERE entry_id = ?").run(entryId);
+    }
+    db.prepare(
+      `INSERT OR REPLACE INTO deleted_community_ids (entry_id, deleted_by, deleted_at)
+       VALUES (?, ?, ?)`
+    ).run(entryId, req.authUser!.id, Date.now());
+
+    res.json({ ok: true, deletedId: entryId });
+  });
+
+  app.post("/api/db/community/favorites/toggle", requireAuth, (req: AuthRequest, res: Response) => {
+    const db = getDb();
+    const userId = req.authUser!.id;
+    const entryId = String(req.body?.entryId || "").trim();
+    if (!entryId) {
+      res.status(400).json({ error: "缺少卡片 ID" });
+      return;
+    }
+    const exists = db
+      .prepare("SELECT entry_id FROM community_favorites WHERE user_id = ? AND entry_id = ?")
+      .get(userId, entryId) as { entry_id: string } | undefined;
+
+    if (exists) {
+      db.prepare("DELETE FROM community_favorites WHERE user_id = ? AND entry_id = ?").run(
+        userId,
+        entryId
+      );
+      res.json({ ok: true, favorited: false, entryId });
+      return;
+    }
+    const now = Date.now();
+    db.prepare(
+      "INSERT INTO community_favorites (user_id, entry_id, created_at) VALUES (?, ?, ?)"
+    ).run(userId, entryId, now);
+    res.json({ ok: true, favorited: true, entryId, favoritedAt: now });
+  });
+
+  app.post("/api/db/community/supplements", requireAuth, (req: AuthRequest, res: Response) => {
+    const db = getDb();
+    const entryId = String(req.body?.entryId || "").trim();
+    const category = String(req.body?.category || "").trim();
+    const content = String(req.body?.content || "").trim().slice(0, 1200);
+    const allowedCategories = new Set([
+      "tagline",
+      "editionInfo",
+      "awards",
+      "characteristics",
+    ]);
+    if (!entryId || !allowedCategories.has(category) || !content) {
+      res.status(400).json({ error: "补充词条内容或分类无效" });
+      return;
+    }
+    const now = Date.now();
+    const id = `supp-${now}-${crypto.randomBytes(3).toString("hex")}`;
+    const authorName = (req.authUser!.nickname || req.authUser!.username || "社区用户").trim();
+    db.prepare(
+      `INSERT INTO community_supplements (id, entry_id, category, content, author_id, author_name, author_title_tier, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      id,
+      entryId,
+      category,
+      content,
+      req.authUser!.id,
+      authorName,
+      req.authUser!.titleTier,
       now
     );
 
     res.status(201).json({
       ok: true,
-      id,
-      reviewStatus,
-      duplicateOfEntryId: duplicateEntry?.id ?? null,
-      card: cleanCard,
+      supplement: {
+        id,
+        entryId,
+        category,
+        content,
+        authorId: req.authUser!.id,
+        authorName,
+        authorTitleTier: req.authUser!.titleTier,
+        createdAt: now,
+      },
     });
+  });
+
+  app.delete("/api/db/community/supplements/:id", requireAuth, (req: AuthRequest, res: Response) => {
+    const db = getDb();
+    const suppId = String(req.params.id || "");
+    const row = db
+      .prepare("SELECT id, entry_id, author_id FROM community_supplements WHERE id = ?")
+      .get(suppId) as { id: string; entry_id: string; author_id: string } | undefined;
+    if (!row) {
+      res.status(404).json({ error: "补充词条不存在" });
+      return;
+    }
+    if (req.authUser!.role !== "admin" && row.author_id !== req.authUser!.id) {
+      res.status(403).json({ error: "无权删除他人的补充词条" });
+      return;
+    }
+    db.prepare("DELETE FROM community_supplements WHERE id = ?").run(suppId);
+    res.json({ ok: true, id: suppId, entryId: row.entry_id });
   });
 
   app.get("/api/db/library/me", requireAuth, (req: AuthRequest, res: Response) => {
     const db = getDb();
     const userId = req.authUser!.id;
+    const isAdmin = req.authUser!.role === "admin";
+
     const personalRows = db
       .prepare("SELECT card_json FROM personal_cards WHERE user_id = ? ORDER BY updated_at DESC")
       .all(userId) as Array<{ card_json: string }>;
+
     const favRows = db
       .prepare("SELECT entry_id, created_at FROM community_favorites WHERE user_id = ? ORDER BY created_at DESC")
       .all(userId) as Array<{ entry_id: string; created_at: number }>;
+
     const uploadRows = db
       .prepare("SELECT * FROM community_cards WHERE author_id = ? ORDER BY published_at DESC")
       .all(userId) as Array<Record<string, unknown>>;
 
+    const notifRows = isAdmin
+      ? (db
+          .prepare(
+            `SELECT * FROM notifications
+             WHERE recipient_user_id = ? OR recipient_user_id = '__admins__'
+             ORDER BY created_at DESC LIMIT 200`
+          )
+          .all(userId) as Array<Record<string, unknown>>)
+      : (db
+          .prepare(
+            `SELECT * FROM notifications
+             WHERE recipient_user_id = ?
+             ORDER BY created_at DESC LIMIT 200`
+          )
+          .all(userId) as Array<Record<string, unknown>>);
+
     res.json({
       ok: true,
       personalCards: personalRows.map((r) => safeJsonParse(r.card_json, {})),
-      favoriteEntryIds: favRows.map((r) => r.entry_id),
-      myUploads: uploadRows.map((r) => ({
-        id: r.id,
-        reviewStatus: r.review_status,
-        reviewNote: r.review_note,
-        publishedAt: Number(r.published_at),
-        card: sanitizeCardForCommunityServer(
-          (safeJsonParse(r.card_json, {}) as Record<string, unknown>) || {}
-        ),
+      favoriteEntries: favRows.map((r) => ({
+        entryId: r.entry_id,
+        favoritedAt: Number(r.created_at),
       })),
+      myUploads: uploadRows.map(mapCommunityCardRow),
+      notifications: notifRows.map(mapNotificationRow),
     });
+  });
+
+  app.post("/api/db/library/cards", requireAuth, (req: AuthRequest, res: Response) => {
+    const db = getDb();
+    const userId = req.authUser!.id;
+    const rawCard = req.body?.card as Record<string, unknown> | undefined;
+    if (!rawCard || typeof rawCard !== "object") {
+      res.status(400).json({ error: "缺少卡片数据" });
+      return;
+    }
+    const cardId = String(rawCard.id || "").trim();
+    if (!cardId) {
+      res.status(400).json({ error: "缺少卡片 ID" });
+      return;
+    }
+    // Check ownership if overwriting existing id
+    const existing = db
+      .prepare("SELECT user_id FROM personal_cards WHERE id = ?")
+      .get(cardId) as { user_id: string } | undefined;
+    if (existing && existing.user_id !== userId) {
+      res.status(403).json({ error: "无权修改他人的个人卡片" });
+      return;
+    }
+    const now = Number(rawCard.updatedAt) || Date.now();
+    const title = String(rawCard.title || "").trim();
+    const artist = String(rawCard.personnel || "").trim();
+    const cardFormat = rawCard.cardFormat === "cd" ? "cd" : "lp";
+    const catalogNumber = String(rawCard.catalogNumber || "").trim();
+    const coverUrl = String(rawCard.coverUrl || "").trim();
+
+    db.prepare(
+      `INSERT INTO personal_cards (id, user_id, title, artist, card_format, catalog_number, cover_url, card_json, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         title = excluded.title,
+         artist = excluded.artist,
+         card_format = excluded.card_format,
+         catalog_number = excluded.catalog_number,
+         cover_url = excluded.cover_url,
+         card_json = excluded.card_json,
+         updated_at = excluded.updated_at`
+    ).run(cardId, userId, title, artist, cardFormat, catalogNumber, coverUrl, JSON.stringify(rawCard), now);
+
+    res.json({ ok: true, id: cardId, updatedAt: now });
+  });
+
+  app.post("/api/db/library/cards/batch", requireAuth, (req: AuthRequest, res: Response) => {
+    const db = getDb();
+    const userId = req.authUser!.id;
+    const cards = Array.isArray(req.body?.cards)
+      ? (req.body.cards as Array<Record<string, unknown>>)
+      : [];
+    if (cards.length === 0) {
+      res.json({ ok: true, count: 0 });
+      return;
+    }
+    const stmt = db.prepare(
+      `INSERT INTO personal_cards (id, user_id, title, artist, card_format, catalog_number, cover_url, card_json, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         title = excluded.title,
+         artist = excluded.artist,
+         card_format = excluded.card_format,
+         catalog_number = excluded.catalog_number,
+         cover_url = excluded.cover_url,
+         card_json = excluded.card_json,
+         updated_at = excluded.updated_at
+       WHERE personal_cards.user_id = excluded.user_id`
+    );
+    let synced = 0;
+    for (const rawCard of cards.slice(0, 200)) {
+      if (!rawCard || typeof rawCard !== "object") continue;
+      const cardId = String(rawCard.id || "").trim();
+      if (!cardId) continue;
+      const now = Number(rawCard.updatedAt) || Date.now();
+      stmt.run(
+        cardId,
+        userId,
+        String(rawCard.title || "").trim(),
+        String(rawCard.personnel || "").trim(),
+        rawCard.cardFormat === "cd" ? "cd" : "lp",
+        String(rawCard.catalogNumber || "").trim(),
+        String(rawCard.coverUrl || "").trim(),
+        JSON.stringify(rawCard),
+        now
+      );
+      synced += 1;
+    }
+    res.json({ ok: true, count: synced });
+  });
+
+  app.delete("/api/db/library/cards/:id", requireAuth, (req: AuthRequest, res: Response) => {
+    const db = getDb();
+    const cardId = String(req.params.id || "");
+    const userId = req.authUser!.id;
+    db.prepare("DELETE FROM personal_cards WHERE id = ? AND user_id = ?").run(cardId, userId);
+    res.json({ ok: true, id: cardId });
+  });
+
+  app.patch("/api/db/notifications/:id/read", requireAuth, (req: AuthRequest, res: Response) => {
+    const db = getDb();
+    const id = String(req.params.id || "");
+    const userId = req.authUser!.id;
+    if (req.authUser!.role === "admin") {
+      db.prepare(
+        "UPDATE notifications SET is_read = 1 WHERE id = ? AND (recipient_user_id = ? OR recipient_user_id = '__admins__')"
+      ).run(id, userId);
+    } else {
+      db.prepare(
+        "UPDATE notifications SET is_read = 1 WHERE id = ? AND recipient_user_id = ?"
+      ).run(id, userId);
+    }
+    res.json({ ok: true });
+  });
+
+  app.post("/api/db/notifications/read-all", requireAuth, (req: AuthRequest, res: Response) => {
+    const db = getDb();
+    const userId = req.authUser!.id;
+    if (req.authUser!.role === "admin") {
+      db.prepare(
+        "UPDATE notifications SET is_read = 1 WHERE recipient_user_id = ? OR recipient_user_id = '__admins__'"
+      ).run(userId);
+    } else {
+      db.prepare("UPDATE notifications SET is_read = 1 WHERE recipient_user_id = ?").run(
+        userId
+      );
+    }
+    res.json({ ok: true });
+  });
+
+  app.delete("/api/db/notifications/:id", requireAuth, (req: AuthRequest, res: Response) => {
+    const db = getDb();
+    const id = String(req.params.id || "");
+    const userId = req.authUser!.id;
+    if (req.authUser!.role === "admin") {
+      db.prepare(
+        "DELETE FROM notifications WHERE id = ? AND (recipient_user_id = ? OR recipient_user_id = '__admins__')"
+      ).run(id, userId);
+    } else {
+      db.prepare(
+        "DELETE FROM notifications WHERE id = ? AND recipient_user_id = ?"
+      ).run(id, userId);
+    }
+    res.json({ ok: true });
   });
 
   // ---------------- Admin Database Management Console API ----------------

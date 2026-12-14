@@ -1533,11 +1533,6 @@ export const CommunityGalleryPanel: React.FC<CommunityGalleryPanelProps> = ({
                         tier={resolvedAuthorView.titleTier}
                         size="sm"
                       />
-                      {resolvedAuthorView.accountProfile?.username && (
-                        <span className="font-mono text-xs text-[#6E6E73] dark:text-[#98989D]">
-                          @{resolvedAuthorView.accountProfile.username}
-                        </span>
-                      )}
                     </div>
 
                     <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#6E6E73] tabular-nums dark:text-[#98989D]">

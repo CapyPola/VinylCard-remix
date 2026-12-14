@@ -56,6 +56,12 @@ function runMigrations(db: DatabaseSync): void {
       last_login_at INTEGER NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS deleted_community_ids (
+      entry_id TEXT PRIMARY KEY,
+      deleted_by TEXT NOT NULL DEFAULT '',
+      deleted_at INTEGER NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS user_preferences (
       user_id TEXT PRIMARY KEY,
       default_format TEXT NOT NULL DEFAULT 'lp',
@@ -162,6 +168,19 @@ function runMigrations(db: DatabaseSync): void {
     );
     CREATE INDEX IF NOT EXISTS idx_media_files_category ON media_files(category, created_at DESC);
   `);
+
+  const safeIndexes = [
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_lower_unique ON users(LOWER(username))`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_users_nickname_lower_unique ON users(LOWER(nickname))`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_lower_unique ON users(LOWER(email)) WHERE TRIM(email) != ''`,
+  ];
+  for (const sql of safeIndexes) {
+    try {
+      db.exec(sql);
+    } catch {
+      // Ignore if legacy rows have collisions; API routes still enforce uniqueness strictly.
+    }
+  }
 }
 
 export function hashPassword(plain: string): string {

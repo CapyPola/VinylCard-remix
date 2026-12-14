@@ -1,4 +1,13 @@
-import type { UserProfile } from "../types/user";
+import type { CommunityCardEntry } from "../data/communityCards";
+import type { VinylCardData } from "../types/card";
+import type {
+  CommunitySupplementCategory,
+  CommunitySupplementEntry,
+  SystemNotificationMessage,
+  UserPreferences,
+  UserProfile,
+  UserTitleTier,
+} from "../types/user";
 
 export interface DbStatusResponse {
   ok: boolean;
@@ -7,6 +16,38 @@ export interface DbStatusResponse {
   envAdminPasswordSet: boolean;
   authenticated: boolean;
   user: UserProfile | null;
+}
+
+export interface AvailabilityResponse {
+  ok: boolean;
+  usernameAvailable?: boolean;
+  nicknameAvailable?: boolean;
+  emailAvailable?: boolean;
+}
+
+export interface PublicAuthorSummary {
+  id: string;
+  nickname: string;
+  bio: string;
+  avatarUrl: string;
+  role: "admin" | "member" | "collector";
+  titleTier: UserTitleTier;
+}
+
+export interface CommunityBootstrapResponse {
+  ok: boolean;
+  communityUploads: CommunityCardEntry[];
+  supplementsByEntry: Record<string, CommunitySupplementEntry[]>;
+  deletedCommunityIds: string[];
+  publicAuthorsById: Record<string, PublicAuthorSummary>;
+}
+
+export interface MyDbLibraryResponse {
+  ok: boolean;
+  personalCards: VinylCardData[];
+  favoriteEntries: Array<{ entryId: string; favoritedAt: number }>;
+  myUploads: CommunityCardEntry[];
+  notifications: SystemNotificationMessage[];
 }
 
 export interface AdminTableMeta {
@@ -40,6 +81,17 @@ export interface AdminTableRowsResponse {
   rows: Array<Record<string, unknown>>;
 }
 
+export class DbApiError extends Error {
+  status: number;
+  field?: string;
+  constructor(message: string, status: number, field?: string) {
+    super(message);
+    this.name = "DbApiError";
+    this.status = status;
+    this.field = field;
+  }
+}
+
 async function dbFetch<T>(
   url: string,
   options: RequestInit = {}
@@ -67,13 +119,45 @@ async function dbFetch<T>(
       typeof payload.error === "string"
         ? payload.error
         : `请求失败 (${res.status})`;
-    throw new Error(errMsg);
+    const field = typeof payload.field === "string" ? payload.field : undefined;
+    throw new DbApiError(errMsg, res.status, field);
   }
   return payload as T;
 }
 
 export function fetchDbStatus(): Promise<DbStatusResponse> {
   return dbFetch<DbStatusResponse>("/api/db/status");
+}
+
+export function fetchCurrentDbUser(): Promise<{ ok: boolean; user: UserProfile | null }> {
+  return dbFetch("/api/db/auth/me");
+}
+
+export function checkAccountAvailability(params: {
+  username?: string;
+  nickname?: string;
+  email?: string;
+  excludeUserId?: string;
+}): Promise<AvailabilityResponse> {
+  const sp = new URLSearchParams();
+  if (params.username?.trim()) sp.set("username", params.username.trim());
+  if (params.nickname?.trim()) sp.set("nickname", params.nickname.trim());
+  if (params.email?.trim()) sp.set("email", params.email.trim());
+  if (params.excludeUserId?.trim()) sp.set("excludeUserId", params.excludeUserId.trim());
+  const qs = sp.toString();
+  return dbFetch<AvailabilityResponse>(`/api/db/auth/check-availability${qs ? `?${qs}` : ""}`);
+}
+
+export function registerDbAccount(input: {
+  username: string;
+  nickname: string;
+  email: string;
+  password: string;
+}): Promise<{ ok: boolean; user: UserProfile }> {
+  return dbFetch("/api/db/auth/register", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
 }
 
 export function claimFirstAdmin(input: {
@@ -101,6 +185,135 @@ export function loginDbAccount(input: {
 export function logoutDbAccount(): Promise<{ ok: boolean }> {
   return dbFetch("/api/db/auth/logout", {
     method: "POST",
+  });
+}
+
+export function updateDbProfile(patch: {
+  nickname?: string;
+  email?: string;
+  bio?: string;
+  avatarUrl?: string;
+  preferences?: Partial<UserPreferences>;
+}): Promise<{ ok: boolean; user: UserProfile }> {
+  return dbFetch("/api/db/auth/profile", {
+    method: "PATCH",
+    body: JSON.stringify(patch),
+  });
+}
+
+export function updateDbPassword(input: {
+  currentPassword: string;
+  newPassword: string;
+}): Promise<{ ok: boolean }> {
+  return dbFetch("/api/db/auth/password", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function fetchCommunityBootstrap(): Promise<CommunityBootstrapResponse> {
+  return dbFetch<CommunityBootstrapResponse>("/api/db/community/bootstrap");
+}
+
+export function fetchMyDbLibrary(): Promise<MyDbLibraryResponse> {
+  return dbFetch<MyDbLibraryResponse>("/api/db/library/me");
+}
+
+export function upsertPersonalCardDb(card: VinylCardData): Promise<{ ok: boolean; id: string; updatedAt: number }> {
+  return dbFetch("/api/db/library/cards", {
+    method: "POST",
+    body: JSON.stringify({ card }),
+  });
+}
+
+export function batchUpsertPersonalCardsDb(cards: VinylCardData[]): Promise<{ ok: boolean; count: number }> {
+  return dbFetch("/api/db/library/cards/batch", {
+    method: "POST",
+    body: JSON.stringify({ cards }),
+  });
+}
+
+export function deletePersonalCardDb(cardId: string): Promise<{ ok: boolean; id: string }> {
+  return dbFetch(`/api/db/library/cards/${encodeURIComponent(cardId)}`, {
+    method: "DELETE",
+  });
+}
+
+export function submitCommunityCardDb(
+  card: VinylCardData,
+  sourceCardId?: string
+): Promise<{
+  ok: boolean;
+  entry: CommunityCardEntry;
+  notifications: SystemNotificationMessage[];
+}> {
+  return dbFetch("/api/db/community/cards", {
+    method: "POST",
+    body: JSON.stringify({ card, sourceCardId }),
+  });
+}
+
+export function reviewCommunityCardDb(
+  entryId: string,
+  decision: "approved" | "rejected",
+  note?: string
+): Promise<{ ok: boolean; entry: CommunityCardEntry }> {
+  return dbFetch(`/api/db/community/cards/${encodeURIComponent(entryId)}/review`, {
+    method: "POST",
+    body: JSON.stringify({ decision, note }),
+  });
+}
+
+export function deleteCommunityCardDb(entryId: string): Promise<{ ok: boolean; deletedId: string }> {
+  return dbFetch(`/api/db/community/cards/${encodeURIComponent(entryId)}`, {
+    method: "DELETE",
+  });
+}
+
+export function toggleFavoriteDb(entryId: string): Promise<{
+  ok: boolean;
+  favorited: boolean;
+  entryId: string;
+  favoritedAt?: number;
+}> {
+  return dbFetch("/api/db/community/favorites/toggle", {
+    method: "POST",
+    body: JSON.stringify({ entryId }),
+  });
+}
+
+export function addSupplementDb(
+  entryId: string,
+  category: CommunitySupplementCategory,
+  content: string
+): Promise<{ ok: boolean; supplement: CommunitySupplementEntry }> {
+  return dbFetch("/api/db/community/supplements", {
+    method: "POST",
+    body: JSON.stringify({ entryId, category, content }),
+  });
+}
+
+export function deleteSupplementDb(supplementId: string): Promise<{ ok: boolean; id: string; entryId: string }> {
+  return dbFetch(`/api/db/community/supplements/${encodeURIComponent(supplementId)}`, {
+    method: "DELETE",
+  });
+}
+
+export function markNotificationReadDb(id: string): Promise<{ ok: boolean }> {
+  return dbFetch(`/api/db/notifications/${encodeURIComponent(id)}/read`, {
+    method: "PATCH",
+  });
+}
+
+export function markAllNotificationsReadDb(): Promise<{ ok: boolean }> {
+  return dbFetch("/api/db/notifications/read-all", {
+    method: "POST",
+  });
+}
+
+export function deleteNotificationDb(id: string): Promise<{ ok: boolean }> {
+  return dbFetch(`/api/db/notifications/${encodeURIComponent(id)}`, {
+    method: "DELETE",
   });
 }
 
