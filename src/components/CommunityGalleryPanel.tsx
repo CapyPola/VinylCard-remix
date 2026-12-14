@@ -1789,7 +1789,7 @@ export const CommunityGalleryPanel: React.FC<CommunityGalleryPanelProps> = ({
               卡片社区
             </h1>
             <p className="mt-1 text-xs text-[#6E6E73] dark:text-[#98989D]">
-              浏览社区分享的完整唱片档案卡，点击即可预览或载入编辑（当前为框架示例，数据库功能正在开发中，敬请期待。）
+              浏览社区分享的完整唱片档案卡，点击即可预览或载入编辑。
             </p>
           </div>
           <div className="text-xs font-medium text-[#6E6E73] tabular-nums dark:text-[#98989D]">

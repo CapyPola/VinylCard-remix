@@ -1668,6 +1668,13 @@ export default function App() {
 
     void submitCommunityCardDb(normalizedCard, sourceCard.id)
       .then((res) => {
+        if (!res || !res.entry) {
+          showNotice(
+            "error",
+            "社区上传接口返回异常，请确认服务器已更新 server 文件夹并重启 Node 项目"
+          );
+          return;
+        }
         const createdEntry = {
           ...res.entry,
           card: res.entry.card ? normalizeCard(res.entry.card) : normalizedCard,
