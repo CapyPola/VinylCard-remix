@@ -377,6 +377,17 @@ export function cleanupExpiredSessions(): Promise<{
   });
 }
 
+export function optimizeDatabase(): Promise<{
+  ok: boolean;
+  beforeBytes: number;
+  afterBytes: number;
+  extractedImages: number;
+}> {
+  return dbFetch("/api/admin/db/optimize", {
+    method: "POST",
+  });
+}
+
 export async function downloadDbBackup(): Promise<void> {
   const res = await fetch("/api/admin/db/backup", {
     method: "GET",

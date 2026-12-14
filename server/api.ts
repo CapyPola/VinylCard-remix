@@ -93,6 +93,79 @@ async function verifyEmailDomainDeliverable(
   return { ok: false, error: "该邮箱域名无法接收邮件，请填写真实有效的邮箱" };
 }
 
+function persistDataUrlToDisk(
+  category: UploadCategory,
+  dataUrl: string,
+  uploadedBy: string
+): { url: string; extracted: boolean } | null {
+  if (!dataUrl || !dataUrl.startsWith("data:image/")) return null;
+  const match = dataUrl.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,([A-Za-z0-9+/=\s]+)$/);
+  if (!match) return null;
+  const mime = match[1].toLowerCase();
+  const ext = ALLOWED_IMAGE_MIME_EXT[mime];
+  if (!ext) return null;
+  const cleanB64 = match[2].replace(/\s+/g, "");
+  const buffer = Buffer.from(cleanB64, "base64");
+  if (buffer.length === 0 || buffer.length > 4 * 1024 * 1024) return null;
+
+  const hash = crypto.createHash("sha256").update(buffer).digest("hex").slice(0, 20);
+  const id = `media-${category}-${hash}`;
+  const filename = `${id}.${ext}`;
+  const destPath = resolveSafeUploadPath(category, filename);
+  if (!destPath) return null;
+  const publicUrl = `/uploads/${category}/${filename}`;
+
+  let extracted = false;
+  if (!fs.existsSync(destPath)) {
+    fs.mkdirSync(path.dirname(destPath), { recursive: true });
+    fs.writeFileSync(destPath, buffer);
+    getDb()
+      .prepare(
+        `INSERT OR IGNORE INTO media_files (id, category, filename, public_url, mime_type, size_bytes, uploaded_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(id, category, filename, publicUrl, mime, buffer.length, uploadedBy, Date.now());
+    extracted = true;
+  }
+  return { url: publicUrl, extracted };
+}
+
+function externalizeCardDataUrls(
+  card: Record<string, unknown>,
+  uploadedBy: string
+): { card: Record<string, unknown>; extractedCount: number; changed: boolean } {
+  const next: Record<string, unknown> = { ...card };
+  let extractedCount = 0;
+  let changed = false;
+
+  const replaceSingle = (val: unknown, category: UploadCategory): unknown => {
+    if (typeof val === "string" && val.startsWith("data:image/")) {
+      const saved = persistDataUrlToDisk(category, val, uploadedBy);
+      if (saved) {
+        changed = true;
+        if (saved.extracted) extractedCount += 1;
+        return saved.url;
+      }
+    }
+    return val;
+  };
+
+  if ("coverUrl" in next) {
+    next.coverUrl = replaceSingle(next.coverUrl, "covers");
+  }
+  if (Array.isArray(next.allImages)) {
+    next.allImages = next.allImages.map((item) => replaceSingle(item, "covers"));
+  }
+  if (Array.isArray(next.cdMoreAlbums)) {
+    next.cdMoreAlbums = next.cdMoreAlbums.map((item) => replaceSingle(item, "more-albums"));
+  }
+  if (Array.isArray(next.lpMoreAlbums)) {
+    next.lpMoreAlbums = next.lpMoreAlbums.map((item) => replaceSingle(item, "more-albums"));
+  }
+
+  return { card: next, extractedCount, changed };
+}
+
 function mapCommunityCardRow(r: Record<string, unknown>) {
   return {
     id: String(r.id),
@@ -1052,6 +1125,11 @@ export function registerDatabaseApi(app: Express): void {
 
     const nextNickname = nicknameRaw ?? current.nickname;
     const nextEmail = emailRaw ?? current.email;
+    let nextAvatarUrl = avatarUrl ?? current.avatar_url;
+    if (typeof nextAvatarUrl === "string" && nextAvatarUrl.startsWith("data:image/")) {
+      const savedAvatar = persistDataUrlToDisk("avatars", nextAvatarUrl, userId);
+      if (savedAvatar) nextAvatarUrl = savedAvatar.url;
+    }
     try {
       db.prepare(
         `UPDATE users SET nickname = ?, email = ?, bio = ?, avatar_url = ? WHERE id = ?`
@@ -1059,7 +1137,7 @@ export function registerDatabaseApi(app: Express): void {
         nextNickname,
         nextEmail,
         bio ?? current.bio,
-        avatarUrl ?? current.avatar_url,
+        nextAvatarUrl,
         userId
       );
       if (nicknameRaw !== null && nextNickname !== current.nickname) {
@@ -1289,7 +1367,8 @@ export function registerDatabaseApi(app: Express): void {
       res.status(400).json({ error: "缺少卡片数据" });
       return;
     }
-    const cleanCard = sanitizeCardForCommunityServer(rawCard as Record<string, unknown>);
+    const sanitizedCard = sanitizeCardForCommunityServer(rawCard as Record<string, unknown>);
+    const { card: cleanCard } = externalizeCardDataUrls(sanitizedCard, req.authUser!.id);
     const catalogNumber = String(cleanCard.catalogNumber || "").trim();
     const normCat = catalogNumber.replace(/\s+/g, "").toUpperCase();
     const now = Date.now();
@@ -1675,12 +1754,13 @@ export function registerDatabaseApi(app: Express): void {
       res.status(403).json({ error: "无权修改他人的个人卡片" });
       return;
     }
-    const now = Number(rawCard.updatedAt) || Date.now();
-    const title = String(rawCard.title || "").trim();
-    const artist = String(rawCard.personnel || "").trim();
-    const cardFormat = rawCard.cardFormat === "cd" ? "cd" : "lp";
-    const catalogNumber = String(rawCard.catalogNumber || "").trim();
-    const coverUrl = String(rawCard.coverUrl || "").trim();
+    const { card: cleanCard } = externalizeCardDataUrls(rawCard, userId);
+    const now = Number(cleanCard.updatedAt) || Date.now();
+    const title = String(cleanCard.title || "").trim();
+    const artist = String(cleanCard.personnel || "").trim();
+    const cardFormat = cleanCard.cardFormat === "cd" ? "cd" : "lp";
+    const catalogNumber = String(cleanCard.catalogNumber || "").trim();
+    const coverUrl = String(cleanCard.coverUrl || "").trim();
 
     db.prepare(
       `INSERT INTO personal_cards (id, user_id, title, artist, card_format, catalog_number, cover_url, card_json, updated_at)
@@ -1693,7 +1773,7 @@ export function registerDatabaseApi(app: Express): void {
          cover_url = excluded.cover_url,
          card_json = excluded.card_json,
          updated_at = excluded.updated_at`
-    ).run(cardId, userId, title, artist, cardFormat, catalogNumber, coverUrl, JSON.stringify(rawCard), now);
+    ).run(cardId, userId, title, artist, cardFormat, catalogNumber, coverUrl, JSON.stringify(cleanCard), now);
 
     res.json({ ok: true, id: cardId, updatedAt: now });
   });
@@ -1726,16 +1806,17 @@ export function registerDatabaseApi(app: Express): void {
       if (!rawCard || typeof rawCard !== "object") continue;
       const cardId = String(rawCard.id || "").trim();
       if (!cardId) continue;
-      const now = Number(rawCard.updatedAt) || Date.now();
+      const { card: cleanCard } = externalizeCardDataUrls(rawCard, userId);
+      const now = Number(cleanCard.updatedAt) || Date.now();
       stmt.run(
         cardId,
         userId,
-        String(rawCard.title || "").trim(),
-        String(rawCard.personnel || "").trim(),
-        rawCard.cardFormat === "cd" ? "cd" : "lp",
-        String(rawCard.catalogNumber || "").trim(),
-        String(rawCard.coverUrl || "").trim(),
-        JSON.stringify(rawCard),
+        String(cleanCard.title || "").trim(),
+        String(cleanCard.personnel || "").trim(),
+        cleanCard.cardFormat === "cd" ? "cd" : "lp",
+        String(cleanCard.catalogNumber || "").trim(),
+        String(cleanCard.coverUrl || "").trim(),
+        JSON.stringify(cleanCard),
         now
       );
       synced += 1;
@@ -2073,10 +2154,106 @@ export function registerDatabaseApi(app: Express): void {
   });
 
   app.post("/api/admin/db/cleanup-sessions", requireAdmin, (_req: AuthRequest, res: Response) => {
-    const result = getDb()
+    const db = getDb();
+    const result = db
       .prepare("DELETE FROM sessions WHERE expires_at < ?")
       .run(Date.now());
+    try {
+      db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
+    } catch {
+      // ignore if busy
+    }
     res.json({ ok: true, removed: Number(result.changes) });
+  });
+
+  app.post("/api/admin/db/optimize", requireAdmin, (_req: AuthRequest, res: Response) => {
+    try {
+      const db = getDb();
+      const beforeBytes = getDbStats().dbSizeBytes;
+      let extractedImages = 0;
+
+      // 1. Externalize legacy Base64 avatars
+      const userRows = db
+        .prepare("SELECT id, avatar_url FROM users WHERE avatar_url LIKE 'data:image/%'")
+        .all() as Array<{ id: string; avatar_url: string }>;
+      for (const u of userRows) {
+        const saved = persistDataUrlToDisk("avatars", u.avatar_url, u.id);
+        if (saved) {
+          db.prepare("UPDATE users SET avatar_url = ? WHERE id = ?").run(saved.url, u.id);
+          if (saved.extracted) extractedImages += 1;
+        }
+      }
+
+      // 2. Externalize legacy Base64 images inside personal_cards
+      const personalRows = db
+        .prepare("SELECT id, user_id, card_json FROM personal_cards WHERE card_json LIKE '%data:image/%' OR cover_url LIKE 'data:image/%'")
+        .all() as Array<{ id: string; user_id: string; card_json: string }>;
+      for (const r of personalRows) {
+        const parsed = safeJsonParse(r.card_json, null) as Record<string, unknown> | null;
+        if (!parsed) continue;
+        const out = externalizeCardDataUrls(parsed, r.user_id);
+        if (out.changed) {
+          db.prepare("UPDATE personal_cards SET cover_url = ?, card_json = ? WHERE id = ?").run(
+            String(out.card.coverUrl || "").trim(),
+            JSON.stringify(out.card),
+            r.id
+          );
+          extractedImages += out.extractedCount;
+        }
+      }
+
+      // 3. Externalize legacy Base64 images inside community_cards
+      const commRows = db
+        .prepare("SELECT id, author_id, card_json FROM community_cards WHERE card_json LIKE '%data:image/%' OR cover_url LIKE 'data:image/%'")
+        .all() as Array<{ id: string; author_id: string; card_json: string }>;
+      for (const r of commRows) {
+        const parsed = safeJsonParse(r.card_json, null) as Record<string, unknown> | null;
+        if (!parsed) continue;
+        const out = externalizeCardDataUrls(parsed, r.author_id || "");
+        if (out.changed) {
+          db.prepare("UPDATE community_cards SET cover_url = ?, card_json = ? WHERE id = ?").run(
+            String(out.card.coverUrl || "").trim(),
+            JSON.stringify(out.card),
+            r.id
+          );
+          extractedImages += out.extractedCount;
+        }
+      }
+
+      // 4. Externalize legacy Base64 images inside notifications.related_card_json
+      const notifRows = db
+        .prepare("SELECT id, recipient_user_id, related_card_json FROM notifications WHERE related_card_json LIKE '%data:image/%'")
+        .all() as Array<{ id: string; recipient_user_id: string; related_card_json: string }>;
+      for (const r of notifRows) {
+        const parsed = safeJsonParse(r.related_card_json, null) as Record<string, unknown> | null;
+        if (!parsed) continue;
+        const out = externalizeCardDataUrls(parsed, r.recipient_user_id || "");
+        if (out.changed) {
+          db.prepare("UPDATE notifications SET related_card_json = ? WHERE id = ?").run(
+            JSON.stringify(out.card),
+            r.id
+          );
+          extractedImages += out.extractedCount;
+        }
+      }
+
+      // 5. Reclaim WAL & freed SQLite pages
+      db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
+      db.exec("VACUUM;");
+      db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
+
+      const afterBytes = getDbStats().dbSizeBytes;
+      res.json({
+        ok: true,
+        beforeBytes,
+        afterBytes,
+        extractedImages,
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "数据库优化失败",
+      });
+    }
   });
 
   app.get("/api/admin/db/backup", requireAdmin, (_req: AuthRequest, res: Response) => {

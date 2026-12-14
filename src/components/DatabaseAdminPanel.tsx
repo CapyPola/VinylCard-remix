@@ -29,6 +29,7 @@ import {
   fetchDbStatus,
   loginDbAccount,
   logoutDbAccount,
+  optimizeDatabase,
   updateAdminTableRow,
   type AdminDbMetaResponse,
   type AdminTableMeta,
@@ -375,6 +376,23 @@ export const DatabaseAdminPanel: React.FC<DatabaseAdminPanelProps> = ({
       await loadMetaAndRows();
     } catch (err) {
       showToast("error", err instanceof Error ? err.message : "清理失败");
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleOptimizeDb = async () => {
+    setBusyAction(true);
+    try {
+      const res = await optimizeDatabase();
+      const savedBytes = Math.max(0, res.beforeBytes - res.afterBytes);
+      showToast(
+        "success",
+        `优化完成：提取 ${res.extractedImages} 张内嵌图片，体积从 ${formatBytes(res.beforeBytes)} 降至 ${formatBytes(res.afterBytes)}（释放 ${formatBytes(savedBytes)}）`
+      );
+      await loadMetaAndRows();
+    } catch (err) {
+      showToast("error", err instanceof Error ? err.message : "数据库优化失败");
     } finally {
       setBusyAction(false);
     }
@@ -850,6 +868,15 @@ export const DatabaseAdminPanel: React.FC<DatabaseAdminPanelProps> = ({
           >
             <Trash2 className="h-3.5 w-3.5" />
             <span>清理过期会话</span>
+          </button>
+          <button
+            type="button"
+            disabled={busyAction}
+            onClick={() => void handleOptimizeDb()}
+            className="am-glass-btn inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium disabled:opacity-50"
+          >
+            <HardDrive className="h-3.5 w-3.5" />
+            <span>瘦身优化</span>
           </button>
         </div>
 

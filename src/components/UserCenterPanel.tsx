@@ -371,6 +371,7 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
     isAdmin ? "review" : "all"
   );
   const [selectedMailId, setSelectedMailId] = useState<string | null>(null);
+  const [pinnedUnreadMailId, setPinnedUnreadMailId] = useState<string | null>(null);
   const [mailCardSide, setMailCardSide] = useState<"front" | "back">("front");
   const [showRawArchiveJson, setShowRawArchiveJson] = useState(false);
 
@@ -420,10 +421,18 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
       );
     }
     if (mailFilter === "unread") {
-      return sortedNotifications.filter((n) => !n.read);
+      return sortedNotifications.filter(
+        (n) => !n.read || (pinnedUnreadMailId !== null && n.id === pinnedUnreadMailId)
+      );
     }
     return sortedNotifications;
-  }, [sortedNotifications, mailFilter, isAdmin]);
+  }, [sortedNotifications, mailFilter, isAdmin, pinnedUnreadMailId]);
+
+  useEffect(() => {
+    if (activeSection !== "notifications" || mailFilter !== "unread") {
+      setPinnedUnreadMailId(null);
+    }
+  }, [activeSection, mailFilter]);
 
   useEffect(() => {
     if (activeSection !== "notifications") return;
@@ -437,11 +446,11 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
     ) {
       const first = filteredNotifications[0];
       setSelectedMailId(first.id);
-      if (!first.read) {
+      if (mailFilter !== "unread" && !first.read) {
         onMarkNotificationRead?.(first.id);
       }
     }
-  }, [activeSection, filteredNotifications, selectedMailId, onMarkNotificationRead]);
+  }, [activeSection, filteredNotifications, selectedMailId, mailFilter, onMarkNotificationRead]);
 
   const selectedMail = useMemo(
     () =>
@@ -455,6 +464,9 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
     setSelectedMailId(msg.id);
     setMailCardSide("front");
     setShowRawArchiveJson(false);
+    if (mailFilter === "unread" && !msg.read) {
+      setPinnedUnreadMailId(msg.id);
+    }
     if (!msg.read) {
       onMarkNotificationRead?.(msg.id);
     }
@@ -892,7 +904,11 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                         shape="rounded"
                         layout="auto"
                         value={mailFilter}
-                        onChange={setMailFilter}
+                        onChange={(nextFilter) => {
+                          setMailFilter(nextFilter);
+                          setPinnedUnreadMailId(null);
+                          setSelectedMailId(null);
+                        }}
                         options={
                           isAdmin
                             ? [
