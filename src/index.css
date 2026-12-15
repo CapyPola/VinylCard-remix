@@ -41,6 +41,8 @@ html.dark {
     background-color: var(--am-bg);
     color: var(--am-text);
     font-family: var(--font-sans);
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     scrollbar-width: none;
@@ -538,6 +540,64 @@ html.dark .am-glass-modal {
 .no-scrollbar::-webkit-scrollbar,
 .studio-scroll::-webkit-scrollbar {
   display: none;
+}
+
+/* Theme-matched rounded scrollbar for Database Admin & Release Notes */
+.vc-db-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(29, 29, 31, 0.26) rgba(0, 0, 0, 0.04);
+}
+
+.vc-db-scrollbar::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.vc-db-scrollbar::-webkit-scrollbar-track {
+  background: rgba(0, 0, 0, 0.04);
+  border-radius: 9999px;
+}
+
+.vc-db-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(29, 29, 31, 0.24);
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+.vc-db-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(29, 29, 31, 0.42);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+.vc-db-scrollbar::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+html.dark .vc-db-scrollbar {
+  scrollbar-color: rgba(245, 245, 247, 0.28) rgba(255, 255, 255, 0.06);
+}
+
+html.dark .vc-db-scrollbar::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+html.dark .vc-db-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(245, 245, 247, 0.26);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+html.dark .vc-db-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(245, 245, 247, 0.44);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+.print-card-frame {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 
 /* Print Stylesheet: hides studio UI and prints exact archival A4 sheet */

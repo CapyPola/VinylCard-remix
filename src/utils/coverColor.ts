@@ -121,16 +121,25 @@ export async function resolveCoverDominantColor(displayUrl: string): Promise<str
   if (cached) return cached;
 
   return new Promise((resolve) => {
-    const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.onload = () => {
-      const hex = extractDominantColorFromImage(img);
-      colorCache.set(displayUrl, hex);
-      resolve(hex);
+    let triedProxy = false;
+    const attempt = (targetUrl: string) => {
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.onload = () => {
+        const hex = extractDominantColorFromImage(img);
+        colorCache.set(displayUrl, hex);
+        resolve(hex);
+      };
+      img.onerror = () => {
+        if (!triedProxy && /^https?:\/\//i.test(targetUrl)) {
+          triedProxy = true;
+          attempt(`/api/image-proxy?url=${encodeURIComponent(targetUrl)}`);
+          return;
+        }
+        resolve(DEFAULT_BAR_COLOR);
+      };
+      img.src = targetUrl;
     };
-    img.onerror = () => {
-      resolve(DEFAULT_BAR_COLOR);
-    };
-    img.src = displayUrl;
+    attempt(displayUrl);
   });
 }

@@ -693,7 +693,7 @@ export const SavedArchivePanel: React.FC<SavedArchivePanelProps> = ({
         <div className="mt-1 flex items-center gap-1 text-[11px] font-medium text-amber-700 dark:text-amber-400">
           <Clock className="h-3.5 w-3.5 shrink-0" />
           <span className="truncate">
-            审核中{item.duplicateCatalogNumber ? ` · 编号 ${item.duplicateCatalogNumber} 核验中` : ""}
+            审核中{item.duplicateCatalogNumber ? ` · 编号 ${item.duplicateCatalogNumber} 核验中` : " · 等待管理员审核上线"}
           </span>
         </div>
       );

@@ -41,10 +41,7 @@ import {
 } from "../utils/userSession";
 import { UserAvatarSquare } from "./UserAvatarSquare";
 import { UserTitleBadge } from "./UserTitleBadge";
-import {
-  COMMUNITY_SAMPLE_CARDS,
-  type CommunityCardEntry,
-} from "../data/communityCards";
+import { type CommunityCardEntry } from "../data/communityCards";
 import {
   formatShortDate,
   formatUploadDateTime,
@@ -379,7 +376,7 @@ export const CommunityGalleryPanel: React.FC<CommunityGalleryPanelProps> = ({
   resetViewSignal = 0,
   openEntrySignal = null,
   currentUser,
-  entries = COMMUNITY_SAMPLE_CARDS,
+  entries = [],
   supplementsByEntry = {},
   favoriteEntryIds,
   onUseCard,

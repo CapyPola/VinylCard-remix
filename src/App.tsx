@@ -1,6 +1,10 @@
 import { startTransition, useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
+  AlignCenter,
+  AlignJustify,
+  AlignLeft,
+  AlignRight,
   BookmarkPlus,
   Check,
   Compass,
@@ -36,12 +40,15 @@ import {
   resolveEffectiveCharacteristics,
   resolveEffectiveEditionInfo,
   resolveEffectiveTagline,
+  resolveModuleTextAlign,
   resolveMoreAlbumsRadiusPct,
   resolveShowSpineText,
   resolveSpineDisplayMode,
   resolveSpineTextColor,
   stripCardForCommunity,
+  supportsModuleTextAlign,
   type CardFontPresetId,
+  type CardTextAlign,
   type CardTextModuleId,
   type VinylCardData,
 } from "./types/card";
@@ -51,6 +58,7 @@ import {
   VinylCard,
 } from "./components/VinylCard";
 import { AppleGlassSelect } from "./components/AppleGlassSelect";
+import { FluidSegmentedControl } from "./components/FluidSegmentedControl";
 import {
   getCachedCoverColor,
   resolveCoverDominantColor,
@@ -92,10 +100,7 @@ import { UserTitleBadge } from "./components/UserTitleBadge";
 import { UserCenterPanel } from "./components/UserCenterPanel";
 import { AuthModal } from "./components/AuthModal";
 import { UploadCardModal } from "./components/UploadCardModal";
-import {
-  COMMUNITY_SAMPLE_CARDS,
-  type CommunityCardEntry,
-} from "./data/communityCards";
+import type { CommunityCardEntry } from "./data/communityCards";
 import {
   resolveUserTitleTier,
   type CommunitySupplementCategory,
@@ -106,6 +111,7 @@ import {
 } from "./types/user";
 import {
   canUserSeeNotification,
+  dedupeNotifications,
   loadUserLibraryStore,
   readSyncUserLibraryStore,
   saveUserLibraryStore,
@@ -121,6 +127,7 @@ import {
   fetchCommunityBootstrap,
   fetchCurrentDbUser,
   fetchMyDbLibrary,
+  fetchReleases,
   logoutDbAccount,
   markAllNotificationsReadDb,
   markNotificationReadDb,
@@ -128,6 +135,7 @@ import {
   submitCommunityCardDb,
   toggleFavoriteDb,
   upsertPersonalCardDb,
+  type ReleaseUpdateEntry,
 } from "./utils/dbApiClient";
 import {
   logoutCurrentUser,
@@ -233,6 +241,7 @@ function normalizeCard(c: VinylCardData): VinylCardData {
     moreAlbumsRadius: resolveMoreAlbumsRadiusPct(c),
     moduleFonts: c.moduleFonts ?? {},
     moduleFontSizes: c.moduleFontSizes ?? {},
+    moduleTextAligns: c.moduleTextAligns ?? {},
     communityFieldSelections: undefined,
   };
 }
@@ -316,6 +325,82 @@ export default function App() {
   const archiveFileInputRef = useRef<HTMLInputElement | null>(null);
   const [isDarkMode, setIsDarkMode] = useState<boolean>(() => computeSystemDarkMode());
 
+  const [releases, setReleases] = useState<ReleaseUpdateEntry[]>([]);
+  const refreshReleases = useCallback(async () => {
+    try {
+      const res = await fetchReleases();
+      if (Array.isArray(res.releases)) {
+        setReleases(res.releases);
+      }
+    } catch {
+      // Keep fallback cleanly when offline
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshReleases();
+  }, [refreshReleases]);
+
+  useEffect(() => {
+    if (typeof document === "undefined" || typeof window === "undefined") return;
+    const BASE_TITLE = "VinylCard - 唱片档案卡片社区";
+    const AWAY_TITLE = "别走 Σ(ﾟДﾟ)‼ 再看看嘛";
+    const RETURN_TITLE = "欢迎回来(๑˃ᴗ˂)ﻭ";
+
+    document.title = BASE_TITLE;
+    let returnTimer: number | null = null;
+    let isAway = false;
+
+    const clearReturnTimer = () => {
+      if (returnTimer !== null) {
+        window.clearTimeout(returnTimer);
+        returnTimer = null;
+      }
+    };
+
+    const handleLeave = () => {
+      clearReturnTimer();
+      isAway = true;
+      document.title = AWAY_TITLE;
+    };
+
+    const handleReturn = () => {
+      if (document.hidden) return;
+      if (!isAway) {
+        if (returnTimer === null) {
+          document.title = BASE_TITLE;
+        }
+        return;
+      }
+      isAway = false;
+      clearReturnTimer();
+      document.title = RETURN_TITLE;
+      returnTimer = window.setTimeout(() => {
+        document.title = BASE_TITLE;
+        returnTimer = null;
+      }, 3000);
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        handleLeave();
+      } else {
+        handleReturn();
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("blur", handleLeave);
+    window.addEventListener("focus", handleReturn);
+
+    return () => {
+      clearReturnTimer();
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("blur", handleLeave);
+      window.removeEventListener("focus", handleReturn);
+    };
+  }, []);
+
   useEffect(() => {
     const mq =
       typeof window.matchMedia === "function"
@@ -343,6 +428,7 @@ export default function App() {
 
   const userLibHydratedRef = useRef(false);
   const userLibEditedBeforeHydrateRef = useRef(false);
+  const dbSyncedUserLibRef = useRef(false);
   const [userLibrary, setUserLibraryState] = useState<UserLibraryStoreState>(() =>
     readSyncUserLibraryStore()
   );
@@ -576,6 +662,20 @@ export default function App() {
       moduleFontSizes: {
         ...(prev.moduleFontSizes ?? {}),
         [moduleId]: sizePct,
+      },
+      updatedAt: Date.now(),
+    }));
+  };
+
+  const handleModuleTextAlignChange = (
+    moduleId: CardTextModuleId,
+    align: CardTextAlign
+  ) => {
+    setCard((prev) => ({
+      ...prev,
+      moduleTextAligns: {
+        ...(prev.moduleTextAligns ?? {}),
+        [moduleId]: align,
       },
       updatedAt: Date.now(),
     }));
@@ -1016,7 +1116,11 @@ export default function App() {
     loadUserLibraryStore()
       .then((cached) => {
         if (!active) return;
-        if (cached && !userLibEditedBeforeHydrateRef.current) {
+        if (
+          cached &&
+          !userLibEditedBeforeHydrateRef.current &&
+          !dbSyncedUserLibRef.current
+        ) {
           setUserLibraryState(cached);
         }
       })
@@ -1033,6 +1137,8 @@ export default function App() {
   const syncCommunityFromDb = useCallback(async () => {
     try {
       const boot = await fetchCommunityBootstrap();
+      dbSyncedUserLibRef.current = true;
+      userLibEditedBeforeHydrateRef.current = true;
       setPublicAuthorsCache(boot.publicAuthorsById || {});
       setUserLibraryState((prev) => ({
         ...prev,
@@ -1064,9 +1170,6 @@ export default function App() {
       ]);
       setPublicAuthorsCache(boot.publicAuthorsById || {});
       const entryPool = new Map<string, CommunityCardEntry>();
-      for (const sample of COMMUNITY_SAMPLE_CARDS) {
-        entryPool.set(sample.id, sample);
-      }
       for (const item of boot.communityUploads || []) {
         entryPool.set(item.id, {
           ...item,
@@ -1093,6 +1196,8 @@ export default function App() {
         });
       }
 
+      dbSyncedUserLibRef.current = true;
+      userLibEditedBeforeHydrateRef.current = true;
       setUserLibraryState((prev) => ({
         ...prev,
         creationsByUser: {
@@ -1109,7 +1214,9 @@ export default function App() {
         })),
         communitySupplementsByEntry: boot.supplementsByEntry || {},
         deletedCommunityIds: boot.deletedCommunityIds || [],
-        notifications: Array.isArray(lib.notifications) ? lib.notifications : [],
+        notifications: Array.isArray(lib.notifications)
+          ? dedupeNotifications(lib.notifications, user)
+          : [],
         updatedAt: Date.now(),
       }));
     } catch {
@@ -1322,11 +1429,17 @@ export default function App() {
             updatedAt: Date.now(),
           };
         });
+        void batchUpsertPersonalCardsDb(normalized).catch((err) => {
+          showNotice(
+            "error",
+            err instanceof Error ? `云端同步失败：${err.message}` : "导入卡片同步到 SQLite 失败"
+          );
+        });
         showNotice(
           "success",
           normalized.length > 1
-            ? `已导入 ${normalized.length} 张卡片到「我的制作」`
-            : `已导入《${firstCard.title || "未命名卡片"}》到「我的制作」`
+            ? `已导入 ${normalized.length} 张卡片到「我的制作」并同步至 SQLite`
+            : `已导入《${firstCard.title || "未命名卡片"}》到「我的制作」并同步至 SQLite`
         );
         return;
       }
@@ -1478,16 +1591,10 @@ export default function App() {
       (u.reviewStatus ?? "approved") === "approved" &&
       !deletedCommunityIdSet.has(u.id)
   );
-  const filteredSampleCommunityCards = COMMUNITY_SAMPLE_CARDS.filter(
-    (entry) => !deletedCommunityIdSet.has(entry.id)
-  );
   const pendingReviewCount = userLibrary.communityUploads.filter(
     (u) => u.reviewStatus === "pending"
   ).length;
-  const mergedCommunityEntries: CommunityCardEntry[] = [
-    ...approvedUserUploads,
-    ...filteredSampleCommunityCards,
-  ];
+  const mergedCommunityEntries: CommunityCardEntry[] = [...approvedUserUploads];
   const activeCommunitySourceEntry: CommunityCardEntry | null =
     card.communitySourceId
       ? mergedCommunityEntries.find((e) => e.id === card.communitySourceId) ?? null
@@ -1497,7 +1604,7 @@ export default function App() {
       ? userLibrary.communitySupplementsByEntry[activeCommunitySourceEntry.id] ?? []
       : [];
   const currentUserNotifications: SystemNotificationMessage[] = currentUser
-    ? userLibrary.notifications.filter((n) =>
+    ? dedupeNotifications(userLibrary.notifications, currentUser).filter((n) =>
         canUserSeeNotification(n, currentUser)
       )
     : [];
@@ -1534,7 +1641,9 @@ export default function App() {
       }
       return [toSave, ...prev];
     });
-    if (currentUser) {
+    const shouldAutoSync =
+      Boolean(currentUser) && currentUser?.preferences.autoSyncArchive !== false;
+    if (shouldAutoSync && currentUser) {
       setUserLibrary((prev) => {
         const list = prev.creationsByUser[currentUser.id] ?? [];
         const exists = list.some((c) => c.id === cleanId);
@@ -1561,7 +1670,7 @@ export default function App() {
     setTimeout(() => setSavedJustNow(false), 1800);
     showNotice(
       "success",
-      currentUser
+      shouldAutoSync
         ? `《${toSave.title || "未命名卡片"}》已保存至本地档案与 SQLite 我的制作`
         : `《${toSave.title || "未命名卡片"}》已保存至本地档案库`,
       toSave.coverUrl
@@ -1679,17 +1788,18 @@ export default function App() {
           ...res.entry,
           card: res.entry.card ? normalizeCard(res.entry.card) : normalizedCard,
         };
-        const needsReview = createdEntry.reviewStatus === "pending";
+        const needsReview = (createdEntry.reviewStatus ?? "pending") === "pending";
+        const hasDupCatalog = Boolean(createdEntry.duplicateCatalogNumber);
         setUserLibrary((prev) => ({
           ...prev,
           communityUploads: [
             createdEntry,
             ...prev.communityUploads.filter((u) => u.id !== createdEntry.id),
           ],
-          notifications: [
-            ...(res.notifications || []),
-            ...prev.notifications,
-          ],
+          notifications: dedupeNotifications(
+            [...(res.notifications || []), ...prev.notifications],
+            currentUser
+          ),
           updatedAt: Date.now(),
         }));
         setUploadModalOpen(false);
@@ -1698,7 +1808,9 @@ export default function App() {
         showNotice(
           needsReview ? "info" : "success",
           needsReview
-            ? `《${albumTitle}》编号与社区库重复，已发送管理员审核提醒，可在「通知信息」或「我的上传」查看`
+            ? hasDupCatalog
+              ? `《${albumTitle}》编号与社区库重复，已发送至管理员审核，可在「通知信息」或「我的上传」查看`
+              : `《${albumTitle}》已发送至管理员审核，审核通过后将在卡片社区上线`
             : `已上传《${albumTitle}》至卡片社区，并已发送上线通知`,
           sourceCard.coverUrl
         );
@@ -1940,12 +2052,18 @@ export default function App() {
     } else if (studioFormat === "cd") {
       setCdCardState({
         ...BLANK_CD_CARD,
+        ...(currentUser?.preferences.defaultPaperStock
+          ? { paperStock: currentUser.preferences.defaultPaperStock }
+          : {}),
         id: `custom-cd-${Date.now()}`,
         cardFormat: "cd",
       });
     } else {
       setLpCardState({
         ...BLANK_CARD,
+        ...(currentUser?.preferences.defaultPaperStock
+          ? { paperStock: currentUser.preferences.defaultPaperStock }
+          : {}),
         id: `custom-${Date.now()}`,
         cardFormat: "lp",
       });
@@ -2180,17 +2298,25 @@ export default function App() {
             <button
               type="button"
               onClick={handleAccountEntryClick}
-              className={`flex h-10 w-full items-center justify-between gap-1.5 rounded-xl px-2.5 text-[13.5px] transition-colors whitespace-nowrap ${
+              className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 text-[13.5px] transition-colors whitespace-nowrap ${
+                currentUser ? "min-h-[44px] py-1.5" : "h-10"
+              } ${
                 activeTab === "account" && currentUser
                   ? "bg-black/[0.065] font-semibold text-[#1D1D1F] dark:bg-white/[0.1] dark:text-[#F5F5F7]"
                   : "font-medium text-[#3A3A3C] hover:bg-black/[0.04] hover:text-[#1D1D1F] dark:text-[#D1D1D6] dark:hover:bg-white/[0.06] dark:hover:text-[#F5F5F7]"
               }`}
             >
-              <span className="flex min-w-0 items-center gap-2">
+              <span className="flex min-w-0 flex-1 items-center gap-2.5">
                 <UserAvatarSquare user={currentUser} size="sm" />
-                <span>我的</span>
-                {currentUser && (
-                  <UserTitleBadge tier={resolveUserTitleTier(currentUser)} size="xs" />
+                {currentUser ? (
+                  <span className="flex min-w-0 flex-1 flex-col items-start gap-0.5 text-left">
+                    <UserTitleBadge tier={resolveUserTitleTier(currentUser)} size="xs" />
+                    <span className="max-w-full truncate text-[12.5px] font-semibold leading-tight text-[#1D1D1F] dark:text-[#F5F5F7]">
+                      {currentUser.nickname || currentUser.username}
+                    </span>
+                  </span>
+                ) : (
+                  <span>我的</span>
                 )}
               </span>
               {currentUser && unreadNotificationCount > 0 ? (
@@ -2201,11 +2327,11 @@ export default function App() {
                 <span className="shrink-0 rounded-full bg-[#FF9500]/15 px-1.5 py-0.5 text-[10.5px] font-semibold text-[#C96B00] tabular-nums dark:bg-[#FF9F0A]/20 dark:text-[#FF9F0A]">
                   待审 {pendingReviewCount}
                 </span>
-              ) : (
+              ) : !currentUser ? (
                 <span className="min-w-0 truncate text-[11px] font-normal text-[#6E6E73] dark:text-[#98989D]">
-                  {currentUser ? currentUser.nickname || currentUser.username : "未登录"}
+                  未登录
                 </span>
-              )}
+              ) : null}
             </button>
 
             <div
@@ -2241,7 +2367,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleSaveToArchive}
-                className="am-glass-btn-contrast mt-2 flex w-full items-center justify-center gap-1.5 rounded-full px-4 py-2.5 text-[13px] font-semibold whitespace-nowrap"
+                className="am-glass-btn-contrast mt-2 flex w-full items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-[13px] font-semibold whitespace-nowrap"
               >
                 {savedJustNow ? (
                   <Check className="h-3.5 w-3.5" />
@@ -2249,6 +2375,14 @@ export default function App() {
                   <BookmarkPlus className="h-3.5 w-3.5" />
                 )}
                 <span>{savedJustNow ? "已保存至档案库" : "保存至档案库"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={openPrintAndExportModal}
+                className="am-glass-btn mt-2 flex w-full items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-[13px] font-semibold whitespace-nowrap"
+              >
+                <Printer className="h-3.5 w-3.5 text-[#6E6E73] dark:text-[#AEAEB2]" />
+                <span>排版 / 导出</span>
               </button>
             </div>
           </div>
@@ -2544,6 +2678,12 @@ export default function App() {
                   void logoutDbAccount().catch(() => {});
                   logoutCurrentUser();
                   setCurrentUser(null);
+                  setUserLibrary((prev) => ({
+                    ...prev,
+                    notifications: [],
+                    updatedAt: Date.now(),
+                  }));
+                  void syncCommunityFromDb();
                   setActiveTab("edit");
                   showNotice("info", "已退出当前账号");
                 }}
@@ -2562,6 +2702,7 @@ export default function App() {
                 }}
                 onExportLibrary={() => void handleExportAllCardsArchive()}
                 onShowNotice={(type, message) => showNotice(type, message)}
+                onReleaseUpdated={() => void refreshReleases()}
               />
             </motion.div>
           )}
@@ -2596,11 +2737,14 @@ export default function App() {
                     setActiveTab("community");
                   }}
                 />
-                <div data-tour="archive-actions-mobile" className="mt-5 lg:hidden">
+                <div
+                  data-tour="archive-actions-mobile"
+                  className="mt-5 space-y-2.5 lg:hidden"
+                >
                   <button
                     type="button"
                     onClick={handleSaveToArchive}
-                    className="am-glass-btn-contrast flex h-10 w-full items-center justify-center gap-1.5 rounded-full px-4 text-sm font-semibold"
+                    className="am-glass-btn-contrast flex h-10 w-full items-center justify-center gap-1.5 rounded-xl px-4 text-sm font-semibold"
                   >
                     {savedJustNow ? (
                       <Check className="h-4 w-4" />
@@ -2608,6 +2752,14 @@ export default function App() {
                       <BookmarkPlus className="h-4 w-4" />
                     )}
                     <span>{savedJustNow ? "已保存至档案库" : "保存至档案库"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={openPrintAndExportModal}
+                    className="am-glass-btn flex h-10 w-full items-center justify-center gap-1.5 rounded-xl px-4 text-sm font-semibold"
+                  >
+                    <Printer className="h-4 w-4 text-[#6E6E73] dark:text-[#AEAEB2]" />
+                    <span>排版 / 导出</span>
                   </button>
                 </div>
               </section>
@@ -2624,68 +2776,130 @@ export default function App() {
             />
 
             <div className="relative z-10 shrink-0 px-4 pt-4 sm:px-6">
-              <div className="flex min-h-8 flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
+              <div className="flex min-h-8 flex-col gap-2 sm:min-h-[58px] sm:flex-row sm:items-start sm:justify-between sm:gap-3">
                 <div
-                  className={
-                    selectedModule
-                      ? "flex w-full min-w-0 flex-col gap-1.5 sm:min-h-8 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:gap-2"
-                      : "hidden sm:flex sm:min-h-8 sm:min-w-0"
-                  }
+                  className="min-w-0 flex-1"
                   onClick={(e) => e.stopPropagation()}
                 >
-                  {selectedModule && (
-                    <>
-                      <span className="text-xs font-medium text-[#3A3A3C] whitespace-nowrap dark:text-[#D1D1D6]">
-                        已选「{CARD_TEXT_MODULE_LABELS[selectedModule]}」
-                      </span>
-                      <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto sm:flex-none">
-                        <AppleGlassSelect<CardFontPresetId>
-                          ariaLabel="修改选中模块字体"
-                          size="sm"
-                          value={card.moduleFonts?.[selectedModule] ?? "default"}
-                          options={CARD_FONT_OPTIONS.map((f) => ({
-                            value: f.value,
-                            label: f.label,
-                            description: f.description,
-                            fontFamily: f.fontFamily,
-                          }))}
-                          onChange={(val) =>
-                            handleModuleFontChange(selectedModule, val)
-                          }
-                          className="min-w-0 flex-1 sm:w-[210px] sm:flex-none"
-                        />
-                        <AppleGlassSelect<string>
-                          ariaLabel="修改选中模块字号"
-                          size="sm"
-                          value={String(
-                            MODULE_FONT_SIZE_OPTIONS.reduce((best, opt) => {
-                              const target = Math.max(
-                                100,
-                                card.moduleFontSizes?.[selectedModule] ?? 100
+                  <AnimatePresence initial={false}>
+                    {selectedModule && (
+                      <motion.div
+                        key="module-font-toolbar"
+                        initial={{ opacity: 0, height: 0, y: -4 }}
+                        animate={{ opacity: 1, height: "auto", y: 0 }}
+                        exit={{ opacity: 0, height: 0, y: -4 }}
+                        transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                        className="overflow-hidden"
+                      >
+                        <div className="flex w-full min-w-0 flex-col items-start gap-1.5 pb-0.5 sm:pb-0">
+                          <span className="h-5 text-xs leading-5 font-medium text-[#3A3A3C] whitespace-nowrap dark:text-[#D1D1D6]">
+                            已选「{CARD_TEXT_MODULE_LABELS[selectedModule]}」
+                          </span>
+                          <div className="flex w-full min-w-0 flex-wrap items-center gap-2">
+                            <AppleGlassSelect<CardFontPresetId>
+                              ariaLabel="修改选中模块字体"
+                              size="sm"
+                              value={card.moduleFonts?.[selectedModule] ?? "default"}
+                              options={CARD_FONT_OPTIONS.map((f) => ({
+                                value: f.value,
+                                label: f.label,
+                                description: f.description,
+                                fontFamily: f.fontFamily,
+                              }))}
+                              onChange={(val) =>
+                                handleModuleFontChange(selectedModule, val)
+                              }
+                              className="min-w-0 flex-1 sm:w-[204px] sm:flex-none"
+                            />
+                            <AppleGlassSelect<string>
+                              ariaLabel="修改选中模块字号"
+                              size="sm"
+                              value={String(
+                                MODULE_FONT_SIZE_OPTIONS.reduce((best, opt) => {
+                                  const target = Math.max(
+                                    100,
+                                    card.moduleFontSizes?.[selectedModule] ?? 100
+                                  );
+                                  return Math.abs(opt.value - target) <
+                                    Math.abs(best.value - target)
+                                    ? opt
+                                    : best;
+                                }).value
+                              )}
+                              options={MODULE_FONT_SIZE_OPTIONS.map((opt) => ({
+                                value: String(opt.value),
+                                label: opt.label,
+                              }))}
+                              onChange={(val) =>
+                                handleModuleFontSizeChange(selectedModule, Number(val))
+                              }
+                              className="w-[112px] shrink-0 sm:w-[116px]"
+                            />
+                            {supportsModuleTextAlign(selectedModule) && (() => {
+                              const currentAlign = resolveModuleTextAlign(
+                                card,
+                                selectedModule
                               );
-                              return Math.abs(opt.value - target) <
-                                Math.abs(best.value - target)
-                                ? opt
-                                : best;
-                            }).value
-                          )}
-                          options={MODULE_FONT_SIZE_OPTIONS.map((opt) => ({
-                            value: String(opt.value),
-                            label: opt.label,
-                          }))}
-                          onChange={(val) =>
-                            handleModuleFontSizeChange(selectedModule, Number(val))
-                          }
-                          className="w-[112px] shrink-0 sm:w-[118px]"
-                        />
-                      </div>
-                    </>
-                  )}
+                              const alignOptions = (
+                                [
+                                  {
+                                    value: "left" as CardTextAlign,
+                                    label: null,
+                                    icon: <AlignLeft className="h-3.5 w-3.5" />,
+                                    title: "靠左对齐",
+                                    ariaLabel: "靠左对齐",
+                                  },
+                                  {
+                                    value: "center" as CardTextAlign,
+                                    label: null,
+                                    icon: <AlignCenter className="h-3.5 w-3.5" />,
+                                    title: "居中对齐",
+                                    ariaLabel: "居中对齐",
+                                  },
+                                  {
+                                    value: "right" as CardTextAlign,
+                                    label: null,
+                                    icon: <AlignRight className="h-3.5 w-3.5" />,
+                                    title: "靠右对齐",
+                                    ariaLabel: "靠右对齐",
+                                  },
+                                  {
+                                    value: "justify" as CardTextAlign,
+                                    label: null,
+                                    icon: <AlignJustify className="h-3.5 w-3.5" />,
+                                    title: "两端对齐",
+                                    ariaLabel: "两端对齐",
+                                  },
+                                ] as const
+                              ).filter(
+                                (opt) =>
+                                  !(selectedModule === "spine" && opt.value === "justify")
+                              );
+                              return (
+                                <FluidSegmentedControl<CardTextAlign>
+                                  ariaLabel="文字对齐方式"
+                                  shape="rounded"
+                                  layout="auto"
+                                  size="sm"
+                                  value={currentAlign}
+                                  onChange={(val) =>
+                                    handleModuleTextAlignChange(selectedModule, val)
+                                  }
+                                  options={alignOptions}
+                                  className="shrink-0"
+                                />
+                              );
+                            })()}
+                          </div>
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
                 </div>
 
                 <div
                   data-tour="preview-actions"
-                  className="grid w-full grid-cols-2 items-center gap-2 sm:flex sm:h-8 sm:w-auto sm:shrink-0"
+                  className="flex w-full items-center gap-2 sm:mt-[26px] sm:h-8 sm:w-auto sm:shrink-0"
                   onClick={(e) => e.stopPropagation()}
                 >
                   <button
@@ -2695,15 +2909,6 @@ export default function App() {
                   >
                     <ZoomIn className="h-3.5 w-3.5 text-[#6E6E73] dark:text-[#AEAEB2]" />
                     <span>放大查看</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={openPrintAndExportModal}
-                    className="am-glass-btn-contrast inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold whitespace-nowrap sm:w-auto sm:px-4 sm:shrink-0"
-                  >
-                    <Printer className="h-3.5 w-3.5" />
-                    <span>排版 / 导出</span>
                   </button>
                 </div>
               </div>
@@ -3138,7 +3343,9 @@ export default function App() {
               animate={{ y: 0 }}
               exit={{ y: 120 }}
               transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
-              style={{ willChange: "transform" }}
+              transformTemplate={({ y }, generated) =>
+                y === 0 || y === "0px" || y === undefined ? "none" : generated
+              }
               className="pointer-events-none absolute inset-0 z-30"
             >
               <ZoomControlDock
@@ -3190,6 +3397,8 @@ export default function App() {
         open={tutorialOpen}
         onClose={markTutorialSeenAndClose}
         onMinimizeHint={triggerBrandMinimizeHint}
+        latestRelease={releases[0] ?? null}
+        releases={releases}
         onStartTour={() => {
           setActiveTab("edit");
           setTourStep(0);
@@ -3514,7 +3723,7 @@ export default function App() {
                     setMobileMoreOpen(false);
                     handleSaveToArchive();
                   }}
-                  className="am-glass-btn-contrast flex h-10 w-full items-center justify-center gap-1.5 rounded-full px-4 text-sm font-semibold"
+                  className="am-glass-btn-contrast flex h-10 w-full items-center justify-center gap-1.5 rounded-xl px-4 text-sm font-semibold"
                 >
                   {savedJustNow ? (
                     <Check className="h-4 w-4" />
@@ -3522,6 +3731,17 @@ export default function App() {
                     <BookmarkPlus className="h-4 w-4" />
                   )}
                   <span>{savedJustNow ? "已保存至档案库" : "保存至档案库"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMoreOpen(false);
+                    openPrintAndExportModal();
+                  }}
+                  className="am-glass-btn flex h-10 w-full items-center justify-center gap-1.5 rounded-xl px-4 text-sm font-semibold"
+                >
+                  <Printer className="h-4 w-4 text-[#6E6E73] dark:text-[#AEAEB2]" />
+                  <span>排版 / 导出</span>
                 </button>
               </div>
             </motion.aside>

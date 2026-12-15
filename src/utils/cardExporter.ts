@@ -20,10 +20,12 @@ import {
   resolveMetaColumnWidths,
   resolveModuleFontFamily,
   resolveModuleFontScale,
+  resolveModuleTextAlign,
   resolveMoreAlbumsRadiusPct,
   resolveShowSpineText,
   resolveSpineDisplayMode,
   resolveSpineTextColor,
+  type CardTextAlign,
   type CardTextModuleId,
   type VinylCardData,
 } from "../types/card";
@@ -35,6 +37,12 @@ import {
 } from "../components/VinylCard";
 import { extractDominantColorFromImage } from "./coverColor";
 import { packCardsOnSheet, type SheetOrientation } from "./sheetLayout";
+import {
+  drawAlignedLinesBlock,
+  drawMeasuredLine,
+  measureDomWrappedLines,
+  type MeasuredLine,
+} from "./textLayout";
 
 const FONT_FAMILY =
   '"Plus Jakarta Sans", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif';
@@ -54,60 +62,90 @@ function setCtxLetterSpacing(ctx: CanvasRenderingContext2D, px: number) {
 function loadImage(src: string): Promise<HTMLImageElement | null> {
   if (!src) return Promise.resolve(null);
   return new Promise((resolve) => {
-    const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.onload = () => resolve(img);
-    img.onerror = () => resolve(null);
-    img.src = src;
+    let triedProxy = false;
+    const attempt = (targetSrc: string) => {
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.onload = () => resolve(img);
+      img.onerror = () => {
+        if (!triedProxy && /^https?:\/\//i.test(targetSrc)) {
+          triedProxy = true;
+          attempt(`/api/image-proxy?url=${encodeURIComponent(targetSrc)}`);
+          return;
+        }
+        resolve(null);
+      };
+      img.src = targetSrc;
+    };
+    attempt(src);
   });
 }
 
-function wrapMixedText(
-  ctx: CanvasRenderingContext2D,
-  text: string,
-  maxWidth: number
-): string[] {
-  const paragraphs = text.split(/\r?\n/);
-  const lines: string[] = [];
-
-  for (const para of paragraphs) {
-    if (para === "") {
-      lines.push("");
-      continue;
-    }
-    let currentLine = "";
-    const tokens = para.match(/[A-Za-z0-9'’\-.:/]+ ?|\s+|./gu) ?? [para];
-    for (const token of tokens) {
-      const testLine = currentLine + token;
-      if (ctx.measureText(testLine).width <= maxWidth) {
-        currentLine = testLine;
-        continue;
-      }
-      if (currentLine !== "") {
-        lines.push(currentLine.trimEnd());
-        currentLine = token.trimStart();
-      } else {
-        currentLine = token;
-      }
-      // Break overly long single token char-by-char (matches CSS break-words)
-      if (ctx.measureText(currentLine).width > maxWidth) {
-        let partial = "";
-        for (const ch of currentLine) {
-          if (ctx.measureText(partial + ch).width <= maxWidth || partial === "") {
-            partial += ch;
-          } else {
-            lines.push(partial);
-            partial = ch;
-          }
-        }
-        currentLine = partial;
-      }
-    }
-    if (currentLine.trimEnd().length > 0) {
-      lines.push(currentLine.trimEnd());
-    }
-  }
+function measureCardLines(opts: {
+  mCtx: CanvasRenderingContext2D;
+  text: string;
+  maxWidthScaled: number;
+  scale: number;
+  fontWeight: number;
+  fontSize1x: number;
+  lineHeight1x: number;
+  fontFamily: string;
+  letterSpacingEm?: number;
+  tabularNums?: boolean;
+  whiteSpace?: "pre-line" | "pre-wrap" | "normal";
+}): MeasuredLine[] {
+  const {
+    mCtx,
+    text,
+    maxWidthScaled,
+    scale,
+    fontWeight,
+    fontSize1x,
+    lineHeight1x,
+    fontFamily,
+    letterSpacingEm = 0,
+    tabularNums = false,
+    whiteSpace = "pre-line",
+  } = opts;
+  if (!text) return [];
+  const letterSpacing1x = letterSpacingEm ? fontSize1x * letterSpacingEm : 0;
+  const scaledFontPx = fontSize1x * scale;
+  mCtx.font = `${fontWeight} ${scaledFontPx}px ${fontFamily}`;
+  setCtxLetterSpacing(mCtx, letterSpacing1x * scale);
+  const lines = measureDomWrappedLines({
+    text,
+    widthPx: maxWidthScaled / scale,
+    fontFamily,
+    fontSizePx: fontSize1x,
+    lineHeightPx: lineHeight1x,
+    fontWeight,
+    letterSpacingPx: letterSpacing1x,
+    tabularNums,
+    whiteSpace,
+    fallbackMeasureWidth: (s) => mCtx.measureText(s).width / scale,
+  });
+  setCtxLetterSpacing(mCtx, 0);
   return lines;
+}
+
+function resolveHeadingAlignForCanvas(align: CardTextAlign): "left" | "center" | "right" {
+  return align === "center" ? "center" : align === "right" ? "right" : "left";
+}
+
+function drawHeadingText(
+  ctx: CanvasRenderingContext2D,
+  label: string,
+  x: number,
+  centerY: number,
+  contentW: number,
+  align: CardTextAlign
+) {
+  const hAlign = resolveHeadingAlignForCanvas(align);
+  ctx.textAlign = hAlign;
+  ctx.textBaseline = "middle";
+  const drawX =
+    hAlign === "center" ? x + contentW / 2 : hAlign === "right" ? x + contentW : x;
+  ctx.fillText(label, drawX, centerY);
 }
 
 function truncateTextWithEllipsis(
@@ -206,21 +244,41 @@ function renderBackSquareFace(
 
   // Title (mt-[10px], wrap cleanly without truncating)
   const titleY = bodyTop + headerLineH + 10 * scale;
-  const titleSize = 16 * backScale * scale;
-  const titleLineH = 19 * backScale * scale;
+  const titleSize1x = 16 * backScale;
+  const titleSize = titleSize1x * scale;
+  const titleLineH1x = 19 * backScale;
+  const titleLineH = titleLineH1x * scale;
+  const titleLines = measureCardLines({
+    mCtx: ctx,
+    text: card.title.trim() || "Untitled Album",
+    maxWidthScaled: contentW,
+    scale,
+    fontWeight: 700,
+    fontSize1x: titleSize1x,
+    lineHeight1x: titleLineH1x,
+    fontFamily: backFont,
+    letterSpacingEm: -0.015,
+    whiteSpace: "normal",
+  });
   ctx.fillStyle = stock.inkHex;
   ctx.font = `700 ${titleSize}px ${backFont}`;
-  setCtxLetterSpacing(ctx, titleSize * -0.015);
-  ctx.textAlign = "left";
-  const titleLines = wrapMixedText(ctx, card.title.trim() || "Untitled Album", contentW);
-  titleLines.forEach((line, i) => {
-    ctx.fillText(line, originX + padX, titleY + i * titleLineH + titleLineH / 2);
+  drawAlignedLinesBlock({
+    ctx,
+    lines: titleLines,
+    x: originX + padX,
+    startY: titleY,
+    lineHeightPx: titleLineH,
+    maxWidth: contentW,
+    scale,
+    fontSizePx: titleSize,
+    align: "left",
+    baseLetterSpacingPx: titleSize * -0.015,
   });
-  setCtxLetterSpacing(ctx, 0);
 
   // Subtitle: Artist · Year (left, wraps cleanly) + Catalog Number (right), mt-[4px]
   const subY = titleY + titleLines.length * titleLineH + 4 * scale;
-  const subLineH = 15 * backScale * scale;
+  const subLineH1x = 15 * backScale;
+  const subLineH = subLineH1x * scale;
   ctx.globalAlpha = 0.7;
   ctx.textBaseline = "middle";
 
@@ -242,12 +300,32 @@ function renderBackSquareFace(
       : backLeftLabel
     : backYearText;
 
-  ctx.font = `500 ${11 * backScale * scale}px ${backFont}`;
   const availLeftW = Math.max(40 * scale, contentW - (catalogW > 0 ? catalogW + 8 * scale : 0));
-  const subLines = backSubtitleText ? wrapMixedText(ctx, backSubtitleText, availLeftW) : [];
-  ctx.textAlign = "left";
-  subLines.forEach((line, i) => {
-    ctx.fillText(line, originX + padX, subY + i * subLineH + subLineH / 2);
+  const subLines = backSubtitleText
+    ? measureCardLines({
+        mCtx: ctx,
+        text: backSubtitleText,
+        maxWidthScaled: availLeftW,
+        scale,
+        fontWeight: 500,
+        fontSize1x: 11 * backScale,
+        lineHeight1x: subLineH1x,
+        fontFamily: backFont,
+        tabularNums: true,
+        whiteSpace: "normal",
+      })
+    : [];
+  ctx.font = `500 ${11 * backScale * scale}px ${backFont}`;
+  drawAlignedLinesBlock({
+    ctx,
+    lines: subLines,
+    x: originX + padX,
+    startY: subY,
+    lineHeightPx: subLineH,
+    maxWidth: availLeftW,
+    scale,
+    fontSizePx: 11 * backScale * scale,
+    align: "left",
   });
   ctx.globalAlpha = 1;
 
@@ -421,6 +499,17 @@ function renderFrontBodyFace(
   const coverCreditScale = resolveModuleFontScale(card, "coverCredit");
   const moreAlbumsScale = resolveModuleFontScale(card, "moreAlbums");
 
+  const genreAlign = resolveModuleTextAlign(card, "genre");
+  const titleAlign = resolveModuleTextAlign(card, "title");
+  const personnelAlign = resolveModuleTextAlign(card, "personnel");
+  const editionMetaAlign = resolveModuleTextAlign(card, "editionMeta");
+  const taglineAlign = resolveModuleTextAlign(card, "tagline");
+  const editionInfoAlign = resolveModuleTextAlign(card, "editionInfo");
+  const awardsAlign = resolveModuleTextAlign(card, "awards");
+  const tracksAlign = resolveModuleTextAlign(card, "tracks");
+  const characteristicsAlign = resolveModuleTextAlign(card, "characteristics");
+  const coverCreditAlign = resolveModuleTextAlign(card, "coverCredit");
+
   const radiusPct = resolveMoreAlbumsRadiusPct(card);
   const coverRadiusPct = resolveCoverRadiusPct(card);
   const showLpCover = card.showLpCover !== false;
@@ -431,13 +520,23 @@ function renderFrontBodyFace(
   const barY = y;
   y += barH + 5 * scale;
 
-  const genreSize = 20 * genreScale * scale;
-  const genreLineH = 23 * genreScale * scale;
+  const genreSize1x = 20 * genreScale;
+  const genreSize = genreSize1x * scale;
+  const genreLineH1x = 23 * genreScale;
+  const genreLineH = genreLineH1x * scale;
   const genreY = y;
-  mCtx.font = `700 ${genreSize}px ${genreFont}`;
-  setCtxLetterSpacing(mCtx, genreSize * -0.015);
-  const genreLines = wrapMixedText(mCtx, card.genre.trim() || "Genre / Style", contentW);
-  setCtxLetterSpacing(mCtx, 0);
+  const genreLines = measureCardLines({
+    mCtx,
+    text: card.genre.trim() || "Genre / Style",
+    maxWidthScaled: contentW,
+    scale,
+    fontWeight: 700,
+    fontSize1x: genreSize1x,
+    lineHeight1x: genreLineH1x,
+    fontFamily: genreFont,
+    letterSpacingEm: -0.015,
+    whiteSpace: "normal",
+  });
   y += genreLines.length * genreLineH + 10 * scale;
 
   const coverSize = contentW;
@@ -446,12 +545,22 @@ function renderFrontBodyFace(
     y += coverSize + 8 * scale;
   }
 
-  const titleSize = 20 * titleScale * scale;
-  const titleLineH = 23 * titleScale * scale;
-  mCtx.font = `700 ${titleSize}px ${titleFont}`;
-  setCtxLetterSpacing(mCtx, titleSize * -0.02);
-  const titleLines = wrapMixedText(mCtx, card.title.trim() || "Untitled Album", contentW);
-  setCtxLetterSpacing(mCtx, 0);
+  const titleSize1x = 20 * titleScale;
+  const titleSize = titleSize1x * scale;
+  const titleLineH1x = 23 * titleScale;
+  const titleLineH = titleLineH1x * scale;
+  const titleLines = measureCardLines({
+    mCtx,
+    text: card.title.trim() || "Untitled Album",
+    maxWidthScaled: contentW,
+    scale,
+    fontWeight: 700,
+    fontSize1x: titleSize1x,
+    lineHeight1x: titleLineH1x,
+    fontFamily: titleFont,
+    letterSpacingEm: -0.02,
+    whiteSpace: "normal",
+  });
   const titleY = y;
   y += titleLines.length * titleLineH + 4 * scale;
   const titleRuleY = y;
@@ -461,32 +570,73 @@ function renderFrontBodyFace(
   const leftColW = hasRightColumn ? dividerOffsetX - 12 * scale : contentW;
   const rightColW = hasRightColumn ? contentW - dividerOffsetX - 1 * scale - 12 * scale : 0;
 
-  mCtx.font = `500 ${10 * personnelScale * scale}px ${personnelFont}`;
-  const personnelLines = wrapMixedText(mCtx, card.personnel.trim() || "—", leftColW);
-  const personnelLineH = 14 * personnelScale * scale;
+  const personnelSize1x = 10 * personnelScale;
+  const personnelLineH1x = 14 * personnelScale;
+  const personnelLines = measureCardLines({
+    mCtx,
+    text: card.personnel.trim() || "—",
+    maxWidthScaled: leftColW,
+    scale,
+    fontWeight: 500,
+    fontSize1x: personnelSize1x,
+    lineHeight1x: personnelLineH1x,
+    fontFamily: personnelFont,
+    whiteSpace: "pre-line",
+  });
+  const personnelLineH = personnelLineH1x * scale;
   const leftH = personnelLines.length * personnelLineH;
 
-  mCtx.font = `500 ${9.5 * editionMetaScale * scale}px ${editionMetaFont}`;
+  const metaSize1x = 9.5 * editionMetaScale;
+  const metaLineH1x = 13 * editionMetaScale;
   const badgeGap = 4 * scale;
   const badgeRadius = 6 * scale;
   const badgeIndent = badgeRadius * 2 + badgeGap;
 
   const originalLines = hasOriginalMeta
-    ? wrapMixedText(mCtx, originalLine, Math.max(20 * scale, rightColW - badgeIndent))
+    ? measureCardLines({
+        mCtx,
+        text: originalLine,
+        maxWidthScaled: Math.max(20 * scale, rightColW - badgeIndent),
+        scale,
+        fontWeight: 500,
+        fontSize1x: metaSize1x,
+        lineHeight1x: metaLineH1x,
+        fontFamily: editionMetaFont,
+        tabularNums: true,
+        whiteSpace: "normal",
+      })
     : [];
   const reissueLines = hasReissueMeta
-    ? wrapMixedText(mCtx, reissueLine, Math.max(20 * scale, rightColW - badgeIndent))
+    ? measureCardLines({
+        mCtx,
+        text: reissueLine,
+        maxWidthScaled: Math.max(20 * scale, rightColW - badgeIndent),
+        scale,
+        fontWeight: 500,
+        fontSize1x: metaSize1x,
+        lineHeight1x: metaLineH1x,
+        fontFamily: editionMetaFont,
+        tabularNums: true,
+        whiteSpace: "normal",
+      })
     : [];
   const catalogLines = card.catalogNumber.trim()
-    ? (() => {
-        setCtxLetterSpacing(mCtx, 9.5 * editionMetaScale * 0.01 * scale);
-        const lines = wrapMixedText(mCtx, card.catalogNumber.trim(), Math.max(20 * scale, rightColW));
-        setCtxLetterSpacing(mCtx, 0);
-        return lines;
-      })()
+    ? measureCardLines({
+        mCtx,
+        text: card.catalogNumber.trim(),
+        maxWidthScaled: Math.max(20 * scale, rightColW),
+        scale,
+        fontWeight: 500,
+        fontSize1x: metaSize1x,
+        lineHeight1x: metaLineH1x,
+        fontFamily: editionMetaFont,
+        letterSpacingEm: 0.01,
+        tabularNums: true,
+        whiteSpace: "normal",
+      })
     : [];
 
-  const rightLineH = 13 * editionMetaScale * scale;
+  const rightLineH = metaLineH1x * scale;
   let rightH = 0;
   if (originalLines.length > 0) {
     rightH += originalLines.length * rightLineH;
@@ -507,56 +657,137 @@ function renderFrontBodyFace(
   const metaBottomRuleY = y;
   y += 1.5 * scale;
 
-  mCtx.font = `700 ${10.5 * taglineScale * scale}px ${taglineFont}`;
   const taglineLines = effectiveTagline
-    ? wrapMixedText(mCtx, effectiveTagline, contentW)
+    ? measureCardLines({
+        mCtx,
+        text: effectiveTagline,
+        maxWidthScaled: contentW,
+        scale,
+        fontWeight: 700,
+        fontSize1x: 10.5 * taglineScale,
+        lineHeight1x: 14 * taglineScale,
+        fontFamily: taglineFont,
+        whiteSpace: "pre-line",
+      })
     : [];
   const taglineLineH = 14 * taglineScale * scale;
 
-  mCtx.font = `400 ${8.2 * editionInfoScale * scale}px ${editionInfoFont}`;
   const editionLines = effectiveEditionInfo
-    ? wrapMixedText(mCtx, effectiveEditionInfo, contentW)
+    ? measureCardLines({
+        mCtx,
+        text: effectiveEditionInfo,
+        maxWidthScaled: contentW,
+        scale,
+        fontWeight: 400,
+        fontSize1x: 8.2 * editionInfoScale,
+        lineHeight1x: 11.5 * editionInfoScale,
+        fontFamily: editionInfoFont,
+        whiteSpace: "pre-line",
+      })
     : [];
   const bodyLineH = 11.5 * editionInfoScale * scale;
 
-  mCtx.font = `400 ${8.2 * awardsScale * scale}px ${awardsFont}`;
-  const awardWrapped = awards.map((item) => {
-    return wrapMixedText(mCtx, item.trim(), contentW);
-  });
+  const awardWrapped = awards.map((item) =>
+    measureCardLines({
+      mCtx,
+      text: item.trim(),
+      maxWidthScaled: contentW,
+      scale,
+      fontWeight: 400,
+      fontSize1x: 8.2 * awardsScale,
+      lineHeight1x: 11.5 * awardsScale,
+      fontFamily: awardsFont,
+      whiteSpace: "pre-line",
+    })
+  );
   const awardLineH = 11.5 * awardsScale * scale;
 
   const lpTrackMode = resolveLpTrackDisplayMode(card);
   const lpTrackCols = resolveLpTrackColumns(card, tracks.length);
   const isTwoColTracks = lpTrackCols === 2;
   const trackColW = isTwoColTracks ? (contentW - 12 * scale) / 2 : contentW;
-  mCtx.font = `400 ${8 * tracksScale * scale}px ${tracksFont}`;
-  const trackWrapped = tracks.map((t) => wrapMixedText(mCtx, t, trackColW));
+  const trackWrapped = tracks.map((t) =>
+    measureCardLines({
+      mCtx,
+      text: t,
+      maxWidthScaled: trackColW,
+      scale,
+      fontWeight: 400,
+      fontSize1x: 8 * tracksScale,
+      lineHeight1x: 11 * tracksScale,
+      fontFamily: tracksFont,
+      tabularNums: true,
+      whiteSpace: "normal",
+    })
+  );
   const lpSideGroupsWrapped =
     lpTrackMode === "by-side"
       ? groupTracksByVinylSide(tracks).map((g) => ({
           sideLabel: g.sideLabel,
-          wrappedTracks: g.tracks.map((t) => wrapMixedText(mCtx, t, trackColW)),
+          wrappedTracks: g.tracks.map((t) =>
+            measureCardLines({
+              mCtx,
+              text: t,
+              maxWidthScaled: trackColW,
+              scale,
+              fontWeight: 400,
+              fontSize1x: 8 * tracksScale,
+              lineHeight1x: 11 * tracksScale,
+              fontFamily: tracksFont,
+              tabularNums: true,
+              whiteSpace: "normal",
+            })
+          ),
         }))
       : [];
   const trackLineH = 11 * tracksScale * scale;
   const sideHeaderLineH = 10 * tracksScale * scale;
 
-  mCtx.font = `400 ${8.2 * characteristicsScale * scale}px ${characteristicsFont}`;
-  const charWrapped = characteristics.map((p) => {
-    return wrapMixedText(mCtx, p.trim(), contentW);
-  });
+  const charWrapped = characteristics.map((p) =>
+    measureCardLines({
+      mCtx,
+      text: p.trim(),
+      maxWidthScaled: contentW,
+      scale,
+      fontWeight: 400,
+      fontSize1x: 8.2 * characteristicsScale,
+      lineHeight1x: 11.5 * characteristicsScale,
+      fontFamily: characteristicsFont,
+      whiteSpace: "pre-line",
+    })
+  );
   const charLineH = 11.5 * characteristicsScale * scale;
 
-  mCtx.font = `500 ${8 * coverCreditScale * scale}px ${coverCreditFont}`;
   const creditStr = resolvedCredit
     ? resolvedCredit.startsWith("*")
       ? resolvedCredit
       : `*${resolvedCredit}`
     : "";
-  const creditLines = creditStr ? wrapMixedText(mCtx, creditStr, contentW) : [];
-  mCtx.font = `400 ${8 * coverCreditScale * scale}px ${coverCreditFont}`;
+  const creditLines = creditStr
+    ? measureCardLines({
+        mCtx,
+        text: creditStr,
+        maxWidthScaled: contentW,
+        scale,
+        fontWeight: 500,
+        fontSize1x: 8 * coverCreditScale,
+        lineHeight1x: 11 * coverCreditScale,
+        fontFamily: coverCreditFont,
+        whiteSpace: "pre-wrap",
+      })
+    : [];
   const noteLines = card.coverArtNote.trim()
-    ? wrapMixedText(mCtx, card.coverArtNote.trim(), contentW)
+    ? measureCardLines({
+        mCtx,
+        text: card.coverArtNote.trim(),
+        maxWidthScaled: contentW,
+        scale,
+        fontWeight: 400,
+        fontSize1x: 8 * coverCreditScale,
+        lineHeight1x: 11 * coverCreditScale,
+        fontFamily: coverCreditFont,
+        whiteSpace: "pre-line",
+      })
     : [];
   const noteLineH = 11 * coverCreditScale * scale;
   const maxContentBottom = originY + faceH - 14 * scale;
@@ -568,13 +799,18 @@ function renderFrontBodyFace(
   // Genre Header
   ctx.fillStyle = stock.inkHex;
   ctx.font = `700 ${genreSize}px ${genreFont}`;
-  setCtxLetterSpacing(ctx, genreSize * -0.015);
-  ctx.textAlign = "right";
-  ctx.textBaseline = "middle";
-  genreLines.forEach((line, i) => {
-    ctx.fillText(line, originX + faceW - padX, genreY + i * genreLineH + genreLineH / 2);
+  drawAlignedLinesBlock({
+    ctx,
+    lines: genreLines,
+    x: originX + padX,
+    startY: genreY,
+    lineHeightPx: genreLineH,
+    maxWidth: contentW,
+    scale,
+    fontSizePx: genreSize,
+    align: genreAlign,
+    baseLetterSpacingPx: genreSize * -0.015,
   });
-  setCtxLetterSpacing(ctx, 0);
 
   // Stepless dual-layer cover shadow & clipped cover matching CSS boxShadow + borderRadius
   if (showLpCover) {
@@ -636,24 +872,36 @@ function renderFrontBodyFace(
   // Album Title
   ctx.fillStyle = stock.inkHex;
   ctx.font = `700 ${titleSize}px ${titleFont}`;
-  setCtxLetterSpacing(ctx, titleSize * -0.02);
-  ctx.textAlign = "left";
-  ctx.textBaseline = "middle";
-  titleLines.forEach((line, i) => {
-    ctx.fillText(line, originX + padX, titleY + i * titleLineH + titleLineH / 2);
+  drawAlignedLinesBlock({
+    ctx,
+    lines: titleLines,
+    x: originX + padX,
+    startY: titleY,
+    lineHeightPx: titleLineH,
+    maxWidth: contentW,
+    scale,
+    fontSizePx: titleSize,
+    align: titleAlign,
+    baseLetterSpacingPx: titleSize * -0.02,
   });
-  setCtxLetterSpacing(ctx, 0);
   ctx.fillStyle = stock.ruleHex;
   ctx.fillRect(originX + padX, titleRuleY, contentW, 1.5 * scale);
 
   // Personnel + Metadata
   ctx.fillStyle = stock.inkHex;
-  ctx.font = `500 ${10 * personnelScale * scale}px ${personnelFont}`;
-  ctx.textAlign = "left";
-  ctx.textBaseline = "middle";
+  const personnelSizePx = 10 * personnelScale * scale;
+  ctx.font = `500 ${personnelSizePx}px ${personnelFont}`;
   const leftOffsetY = metaStartY + (metaContentH - leftH) / 2;
-  personnelLines.forEach((line, i) => {
-    ctx.fillText(line, originX + padX, leftOffsetY + i * personnelLineH + personnelLineH / 2);
+  drawAlignedLinesBlock({
+    ctx,
+    lines: personnelLines,
+    x: originX + padX,
+    startY: leftOffsetY,
+    lineHeightPx: personnelLineH,
+    maxWidth: leftColW,
+    scale,
+    fontSizePx: personnelSizePx,
+    align: personnelAlign,
   });
 
   if (hasRightColumn) {
@@ -662,72 +910,93 @@ function renderFrontBodyFace(
     ctx.fillRect(dividerX, metaStartY + 1 * scale, 1 * scale, Math.max(0, metaContentH - 2 * scale));
 
     let rY = metaStartY + (metaContentH - rightH) / 2;
-    ctx.font = `500 ${9.5 * editionMetaScale * scale}px ${editionMetaFont}`;
-    ctx.textAlign = "right";
-    const rightColMinBadgeCenterX = dividerX + 1 * scale + 12 * scale + badgeRadius;
+    const metaSizePx = 9.5 * editionMetaScale * scale;
+    const rightColStartX = dividerX + 1 * scale + 12 * scale;
+    const rightColEdgeX = originX + faceW - padX;
+    const availRightTextW = Math.max(20 * scale, rightColW - badgeIndent);
 
-    if (originalLines.length > 0) {
-      const origFirstW = ctx.measureText(originalLines[0]).width;
-      const origBadgeCenterY = rY + rightLineH / 2;
-      originalLines.forEach((line) => {
-        const lineCenterY = rY + rightLineH / 2;
-        ctx.fillStyle = stock.inkHex;
-        ctx.textBaseline = "middle";
-        ctx.fillText(line, originX + faceW - padX, lineCenterY);
-        rY += rightLineH;
+    const drawMetaBadgeBlock = (lines: MeasuredLine[], badgeChar: string) => {
+      if (lines.length === 0) return;
+      ctx.font = `500 ${metaSizePx}px ${editionMetaFont}`;
+      const line0W = Math.min(
+        availRightTextW,
+        lines[0].domWidthPx > 0 ? lines[0].domWidthPx * scale : ctx.measureText(lines[0].text).width
+      );
+      const badgeCenterY = rY + rightLineH / 2;
+      let textBoxX = rightColStartX + badgeIndent;
+      let badgeCenterX = rightColStartX + badgeRadius;
+      let textBoxW = availRightTextW;
+
+      if (editionMetaAlign === "right") {
+        badgeCenterX =
+          lines.length > 1
+            ? rightColStartX + badgeRadius
+            : Math.max(
+                rightColStartX + badgeRadius,
+                rightColEdgeX - line0W - badgeGap - badgeRadius
+              );
+      } else if (editionMetaAlign === "center" && lines.length === 1) {
+        const groupW = badgeIndent + line0W;
+        const groupStartX = rightColStartX + Math.max(0, (rightColW - groupW) / 2);
+        badgeCenterX = groupStartX + badgeRadius;
+        textBoxX = groupStartX + badgeIndent;
+        textBoxW = Math.max(1, line0W);
+      }
+
+      ctx.fillStyle = stock.inkHex;
+      drawAlignedLinesBlock({
+        ctx,
+        lines,
+        x: textBoxX,
+        startY: rY,
+        lineHeightPx: rightLineH,
+        maxWidth: textBoxW,
+        scale,
+        fontSizePx: metaSizePx,
+        align:
+          editionMetaAlign === "center" && lines.length === 1
+            ? "left"
+            : editionMetaAlign,
       });
+
       drawBadgeChar(
         ctx,
-        "首",
-        Math.max(
-          rightColMinBadgeCenterX,
-          originX + faceW - padX - origFirstW - badgeGap - badgeRadius
-        ),
-        origBadgeCenterY,
+        badgeChar,
+        badgeCenterX,
+        badgeCenterY,
         badgeRadius,
         stock.inkHex,
         stock.bgHex,
         scale
       );
+      rY += lines.length * rightLineH;
+    };
+
+    if (originalLines.length > 0) {
+      drawMetaBadgeBlock(originalLines, "首");
       rY += 2 * scale;
     }
 
     if (reissueLines.length > 0) {
-      const reisFirstW = ctx.measureText(reissueLines[0]).width;
-      const reisBadgeCenterY = rY + rightLineH / 2;
-      reissueLines.forEach((line) => {
-        const lineCenterY = rY + rightLineH / 2;
-        ctx.fillStyle = stock.inkHex;
-        ctx.textBaseline = "middle";
-        ctx.fillText(line, originX + faceW - padX, lineCenterY);
-        rY += rightLineH;
-      });
-      drawBadgeChar(
-        ctx,
-        "再",
-        Math.max(
-          rightColMinBadgeCenterX,
-          originX + faceW - padX - reisFirstW - badgeGap - badgeRadius
-        ),
-        reisBadgeCenterY,
-        badgeRadius,
-        stock.inkHex,
-        stock.bgHex,
-        scale
-      );
+      drawMetaBadgeBlock(reissueLines, "再");
       rY += 2 * scale;
     }
 
     if (catalogLines.length > 0) {
-      setCtxLetterSpacing(ctx, 9.5 * editionMetaScale * 0.01 * scale);
-      catalogLines.forEach((line) => {
-        const lineCenterY = rY + rightLineH / 2;
-        ctx.fillStyle = stock.inkHex;
-        ctx.textBaseline = "middle";
-        ctx.fillText(line, originX + faceW - padX, lineCenterY);
-        rY += rightLineH;
+      ctx.fillStyle = stock.inkHex;
+      ctx.font = `500 ${metaSizePx}px ${editionMetaFont}`;
+      drawAlignedLinesBlock({
+        ctx,
+        lines: catalogLines,
+        x: rightColStartX,
+        startY: rY,
+        lineHeightPx: rightLineH,
+        maxWidth: Math.max(20 * scale, rightColW),
+        scale,
+        fontSizePx: metaSizePx,
+        align: editionMetaAlign === "justify" ? "left" : editionMetaAlign,
+        baseLetterSpacingPx: metaSizePx * 0.01,
       });
-      setCtxLetterSpacing(ctx, 0);
     }
   }
 
@@ -755,14 +1024,21 @@ function renderFrontBodyFace(
     switch (modId) {
       case "tagline": {
         curY += 4.5 * scale;
+        const taglineFontSizePx = 10.5 * taglineScale * scale;
         ctx.fillStyle = stock.inkHex;
-        ctx.font = `700 ${10.5 * taglineScale * scale}px ${taglineFont}`;
-        ctx.textAlign = "left";
-        ctx.textBaseline = "middle";
-        taglineLines.forEach((line, i) => {
-          ctx.fillText(line, originX + padX, curY + i * taglineLineH + taglineLineH / 2);
+        ctx.font = `700 ${taglineFontSizePx}px ${taglineFont}`;
+        curY = drawAlignedLinesBlock({
+          ctx,
+          lines: taglineLines,
+          x: originX + padX,
+          startY: curY,
+          lineHeightPx: taglineLineH,
+          maxWidth: contentW,
+          scale,
+          fontSizePx: taglineFontSizePx,
+          align: taglineAlign,
         });
-        curY += taglineLines.length * taglineLineH + 4.5 * scale;
+        curY += 4.5 * scale;
         break;
       }
       case "editionInfo": {
@@ -772,17 +1048,24 @@ function renderFrontBodyFace(
         ctx.fillStyle = stock.inkHex;
         ctx.font = `700 ${9 * editionInfoScale * scale}px ${editionInfoFont}`;
         setCtxLetterSpacing(ctx, 9 * editionInfoScale * 0.02 * scale);
-        ctx.textAlign = "left";
-        ctx.textBaseline = "middle";
-        ctx.fillText("版本信息", originX + padX, curY + subH / 2);
+        drawHeadingText(ctx, "版本信息", originX + padX, curY + subH / 2, contentW, editionInfoAlign);
         setCtxLetterSpacing(ctx, 0);
         curY += subTotal;
 
-        ctx.font = `400 ${8.2 * editionInfoScale * scale}px ${editionInfoFont}`;
-        editionLines.forEach((line, i) => {
-          ctx.fillText(line, originX + padX, curY + i * bodyLineH + bodyLineH / 2);
+        const bodyFontSizePx = 8.2 * editionInfoScale * scale;
+        ctx.font = `400 ${bodyFontSizePx}px ${editionInfoFont}`;
+        curY = drawAlignedLinesBlock({
+          ctx,
+          lines: editionLines,
+          x: originX + padX,
+          startY: curY,
+          lineHeightPx: bodyLineH,
+          maxWidth: contentW,
+          scale,
+          fontSizePx: bodyFontSizePx,
+          align: editionInfoAlign,
         });
-        curY += editionLines.length * bodyLineH + 4 * scale;
+        curY += 4 * scale;
         break;
       }
       case "awards": {
@@ -792,22 +1075,24 @@ function renderFrontBodyFace(
         ctx.fillStyle = stock.inkHex;
         ctx.font = `700 ${9 * awardsScale * scale}px ${awardsFont}`;
         setCtxLetterSpacing(ctx, 9 * awardsScale * 0.02 * scale);
-        ctx.textAlign = "left";
-        ctx.textBaseline = "middle";
-        ctx.fillText("奖项/评价", originX + padX, curY + subH / 2);
+        drawHeadingText(ctx, "奖项/评价", originX + padX, curY + subH / 2, contentW, awardsAlign);
         setCtxLetterSpacing(ctx, 0);
         curY += subTotal;
 
+        const awardFontSizePx = 8.2 * awardsScale * scale;
         awardWrapped.forEach((lines, aIdx) => {
-          ctx.font = `400 ${8.2 * awardsScale * scale}px ${awardsFont}`;
-          lines.forEach((line, lIdx) => {
-            ctx.fillText(
-              line,
-              originX + padX,
-              curY + lIdx * awardLineH + awardLineH / 2
-            );
+          ctx.font = `400 ${awardFontSizePx}px ${awardsFont}`;
+          curY = drawAlignedLinesBlock({
+            ctx,
+            lines,
+            x: originX + padX,
+            startY: curY,
+            lineHeightPx: awardLineH,
+            maxWidth: contentW,
+            scale,
+            fontSizePx: awardFontSizePx,
+            align: awardsAlign,
           });
-          curY += lines.length * awardLineH;
           if (aIdx < awardWrapped.length - 1) curY += 3 * scale;
         });
         curY += 4 * scale;
@@ -820,14 +1105,13 @@ function renderFrontBodyFace(
         ctx.fillStyle = stock.inkHex;
         ctx.font = `700 ${9 * tracksScale * scale}px ${tracksFont}`;
         setCtxLetterSpacing(ctx, 9 * tracksScale * 0.02 * scale);
-        ctx.textAlign = "left";
-        ctx.textBaseline = "middle";
-        ctx.fillText("曲目列表", originX + padX, curY + subH / 2);
+        drawHeadingText(ctx, "曲目列表", originX + padX, curY + subH / 2, contentW, tracksAlign);
         setCtxLetterSpacing(ctx, 0);
         curY += subTotal;
 
+        const trackFontSizePx = 8 * tracksScale * scale;
         const drawSideGroup = (
-          group: { sideLabel: string; wrappedTracks: string[][] },
+          group: { sideLabel: string; wrappedTracks: MeasuredLine[][] },
           colX: number,
           startY: number
         ): number => {
@@ -837,17 +1121,24 @@ function renderFrontBodyFace(
             ctx.globalAlpha = 0.7;
             ctx.font = `700 ${7.5 * tracksScale * scale}px ${tracksFont}`;
             setCtxLetterSpacing(ctx, 7.5 * tracksScale * 0.04 * scale);
-            ctx.fillText(group.sideLabel, colX, gy + sideHeaderLineH / 2);
+            drawHeadingText(ctx, group.sideLabel, colX, gy + sideHeaderLineH / 2, trackColW, tracksAlign);
             setCtxLetterSpacing(ctx, 0);
             ctx.restore();
             gy += sideHeaderLineH + 1.5 * scale;
           }
-          ctx.font = `400 ${8 * tracksScale * scale}px ${tracksFont}`;
+          ctx.font = `400 ${trackFontSizePx}px ${tracksFont}`;
           group.wrappedTracks.forEach((lines, tIdx) => {
-            lines.forEach((line, lIdx) => {
-              ctx.fillText(line, colX, gy + lIdx * trackLineH + trackLineH / 2);
+            gy = drawAlignedLinesBlock({
+              ctx,
+              lines,
+              x: colX,
+              startY: gy,
+              lineHeightPx: trackLineH,
+              maxWidth: trackColW,
+              scale,
+              fontSizePx: trackFontSizePx,
+              align: tracksAlign,
             });
-            gy += lines.length * trackLineH;
             if (tIdx < group.wrappedTracks.length - 1) gy += 1 * scale;
           });
           return gy - startY;
@@ -873,27 +1164,50 @@ function renderFrontBodyFace(
             });
           }
         } else {
-          ctx.font = `400 ${8 * tracksScale * scale}px ${tracksFont}`;
+          ctx.font = `400 ${trackFontSizePx}px ${tracksFont}`;
           if (isTwoColTracks) {
             const col2X = originX + padX + trackColW + 12 * scale;
             for (let i = 0; i < trackWrapped.length; i += 2) {
               const leftLines = trackWrapped[i] ?? [];
               const rightLines = trackWrapped[i + 1] ?? [];
-              leftLines.forEach((line, lIdx) => {
-                ctx.fillText(line, originX + padX, curY + lIdx * trackLineH + trackLineH / 2);
+              drawAlignedLinesBlock({
+                ctx,
+                lines: leftLines,
+                x: originX + padX,
+                startY: curY,
+                lineHeightPx: trackLineH,
+                maxWidth: trackColW,
+                scale,
+                fontSizePx: trackFontSizePx,
+                align: tracksAlign,
               });
-              rightLines.forEach((line, lIdx) => {
-                ctx.fillText(line, col2X, curY + lIdx * trackLineH + trackLineH / 2);
+              drawAlignedLinesBlock({
+                ctx,
+                lines: rightLines,
+                x: col2X,
+                startY: curY,
+                lineHeightPx: trackLineH,
+                maxWidth: trackColW,
+                scale,
+                fontSizePx: trackFontSizePx,
+                align: tracksAlign,
               });
               curY += Math.max(leftLines.length, rightLines.length) * trackLineH;
               if (i + 2 < trackWrapped.length) curY += 1 * scale;
             }
           } else {
             trackWrapped.forEach((lines, tIdx) => {
-              lines.forEach((line, lIdx) => {
-                ctx.fillText(line, originX + padX, curY + lIdx * trackLineH + trackLineH / 2);
+              curY = drawAlignedLinesBlock({
+                ctx,
+                lines,
+                x: originX + padX,
+                startY: curY,
+                lineHeightPx: trackLineH,
+                maxWidth: contentW,
+                scale,
+                fontSizePx: trackFontSizePx,
+                align: tracksAlign,
               });
-              curY += lines.length * trackLineH;
               if (tIdx < trackWrapped.length - 1) curY += 1 * scale;
             });
           }
@@ -908,22 +1222,24 @@ function renderFrontBodyFace(
         ctx.fillStyle = stock.inkHex;
         ctx.font = `700 ${9 * characteristicsScale * scale}px ${characteristicsFont}`;
         setCtxLetterSpacing(ctx, 9 * characteristicsScale * 0.02 * scale);
-        ctx.textAlign = "left";
-        ctx.textBaseline = "middle";
-        ctx.fillText("音乐特性", originX + padX, curY + subH / 2);
+        drawHeadingText(ctx, "音乐特性", originX + padX, curY + subH / 2, contentW, characteristicsAlign);
         setCtxLetterSpacing(ctx, 0);
         curY += subTotal;
 
+        const charFontSizePx = 8.2 * characteristicsScale * scale;
         charWrapped.forEach((lines, pIdx) => {
-          ctx.font = `400 ${8.2 * characteristicsScale * scale}px ${characteristicsFont}`;
-          lines.forEach((line, lIdx) => {
-            ctx.fillText(
-              line,
-              originX + padX,
-              curY + lIdx * charLineH + charLineH / 2
-            );
+          ctx.font = `400 ${charFontSizePx}px ${characteristicsFont}`;
+          curY = drawAlignedLinesBlock({
+            ctx,
+            lines,
+            x: originX + padX,
+            startY: curY,
+            lineHeightPx: charLineH,
+            maxWidth: contentW,
+            scale,
+            fontSizePx: charFontSizePx,
+            align: characteristicsAlign,
           });
-          curY += lines.length * charLineH;
           if (pIdx < charWrapped.length - 1) curY += 3 * scale;
         });
         curY += 4 * scale;
@@ -933,23 +1249,37 @@ function renderFrontBodyFace(
         curY += 4 * scale;
         ctx.fillStyle = stock.inkHex;
         ctx.globalAlpha = 0.9;
-        ctx.textAlign = "left";
-        ctx.textBaseline = "middle";
+        const creditFontSizePx = 8 * coverCreditScale * scale;
 
         if (creditLines.length > 0) {
-          ctx.font = `500 ${8 * coverCreditScale * scale}px ${coverCreditFont}`;
-          creditLines.forEach((line, i) => {
-            ctx.fillText(line, originX + padX, curY + i * noteLineH + noteLineH / 2);
+          ctx.font = `500 ${creditFontSizePx}px ${coverCreditFont}`;
+          curY = drawAlignedLinesBlock({
+            ctx,
+            lines: creditLines,
+            x: originX + padX,
+            startY: curY,
+            lineHeightPx: noteLineH,
+            maxWidth: contentW,
+            scale,
+            fontSizePx: creditFontSizePx,
+            align: coverCreditAlign,
           });
-          curY += creditLines.length * noteLineH + (noteLines.length > 0 ? 4 * scale : 0);
+          curY += noteLines.length > 0 ? 4 * scale : 0;
         }
 
         if (noteLines.length > 0) {
-          ctx.font = `400 ${8 * coverCreditScale * scale}px ${coverCreditFont}`;
-          noteLines.forEach((line, i) => {
-            ctx.fillText(line, originX + padX, curY + i * noteLineH + noteLineH / 2);
+          ctx.font = `400 ${creditFontSizePx}px ${coverCreditFont}`;
+          curY = drawAlignedLinesBlock({
+            ctx,
+            lines: noteLines,
+            x: originX + padX,
+            startY: curY,
+            lineHeightPx: noteLineH,
+            maxWidth: contentW,
+            scale,
+            fontSizePx: creditFontSizePx,
+            align: coverCreditAlign,
           });
-          curY += noteLines.length * noteLineH;
         }
         ctx.globalAlpha = 1;
         curY += 4 * scale;
@@ -1074,20 +1404,40 @@ function renderCdBackSquareFace(
   ctx.globalAlpha = 1;
 
   const titleY = bodyTop + headerLineH + 5 * scale;
-  const titleSize = 12 * backScale * scale;
-  const titleLineH = 14.5 * backScale * scale;
+  const titleSize1x = 12 * backScale;
+  const titleSize = titleSize1x * scale;
+  const titleLineH1x = 14.5 * backScale;
+  const titleLineH = titleLineH1x * scale;
+  const titleLines = measureCardLines({
+    mCtx: ctx,
+    text: card.title.trim() || "Untitled Album",
+    maxWidthScaled: contentW,
+    scale,
+    fontWeight: 700,
+    fontSize1x: titleSize1x,
+    lineHeight1x: titleLineH1x,
+    fontFamily: backFont,
+    letterSpacingEm: -0.015,
+    whiteSpace: "normal",
+  });
   ctx.fillStyle = stock.inkHex;
   ctx.font = `700 ${titleSize}px ${backFont}`;
-  setCtxLetterSpacing(ctx, titleSize * -0.015);
-  ctx.textAlign = "left";
-  const titleLines = wrapMixedText(ctx, card.title.trim() || "Untitled Album", contentW);
-  titleLines.forEach((line, i) => {
-    ctx.fillText(line, originX + padX, titleY + i * titleLineH + titleLineH / 2);
+  drawAlignedLinesBlock({
+    ctx,
+    lines: titleLines,
+    x: originX + padX,
+    startY: titleY,
+    lineHeightPx: titleLineH,
+    maxWidth: contentW,
+    scale,
+    fontSizePx: titleSize,
+    align: "left",
+    baseLetterSpacingPx: titleSize * -0.015,
   });
-  setCtxLetterSpacing(ctx, 0);
 
   const subY = titleY + titleLines.length * titleLineH + 2 * scale;
-  const subLineH = 11 * backScale * scale;
+  const subLineH1x = 11 * backScale;
+  const subLineH = subLineH1x * scale;
   ctx.globalAlpha = 0.7;
   ctx.textBaseline = "middle";
 
@@ -1109,12 +1459,32 @@ function renderCdBackSquareFace(
       : backLeftLabel
     : backYearText;
 
-  ctx.font = `500 ${8.5 * backScale * scale}px ${backFont}`;
   const availLeftW = Math.max(30 * scale, contentW - (catalogW > 0 ? catalogW + 6 * scale : 0));
-  const subLines = backSubtitleText ? wrapMixedText(ctx, backSubtitleText, availLeftW) : [];
-  ctx.textAlign = "left";
-  subLines.forEach((line, i) => {
-    ctx.fillText(line, originX + padX, subY + i * subLineH + subLineH / 2);
+  const subLines = backSubtitleText
+    ? measureCardLines({
+        mCtx: ctx,
+        text: backSubtitleText,
+        maxWidthScaled: availLeftW,
+        scale,
+        fontWeight: 500,
+        fontSize1x: 8.5 * backScale,
+        lineHeight1x: subLineH1x,
+        fontFamily: backFont,
+        tabularNums: true,
+        whiteSpace: "normal",
+      })
+    : [];
+  ctx.font = `500 ${8.5 * backScale * scale}px ${backFont}`;
+  drawAlignedLinesBlock({
+    ctx,
+    lines: subLines,
+    x: originX + padX,
+    startY: subY,
+    lineHeightPx: subLineH,
+    maxWidth: availLeftW,
+    scale,
+    fontSizePx: 8.5 * backScale * scale,
+    align: "left",
   });
   ctx.globalAlpha = 1;
 
@@ -1264,7 +1634,17 @@ function renderSpineFace(
         ? contentW - 16 * scale
         : contentW - pillW * 2 - 16 * scale
     );
+    const spineAlignRaw = resolveModuleTextAlign(card, "spine");
+    const spineAlign =
+      spineAlignRaw === "left" || spineAlignRaw === "right" ? spineAlignRaw : "center";
+    const textLeftX =
+      displayMode === "solid"
+        ? originX + padX + 8 * scale
+        : originX + padX + pillW + 8 * scale;
+    const textRightX = textLeftX + textMaxW;
     const centerX = originX + faceW / 2;
+    const drawX =
+      spineAlign === "left" ? textLeftX : spineAlign === "right" ? textRightX : centerX;
     const centerY = originY + faceH / 2;
     const cat = card.catalogNumber.trim();
     const artist = formatBackArtistDisplay(card.personnel);
@@ -1272,7 +1652,7 @@ function renderSpineFace(
     const titleStr = card.title.trim() || (isCompactCd ? "CD Album" : "LP Album");
 
     ctx.fillStyle = spineTextHex;
-    ctx.textAlign = "center";
+    ctx.textAlign = spineAlign;
     ctx.textBaseline = "middle";
     setCtxLetterSpacing(ctx, 0);
 
@@ -1283,20 +1663,20 @@ function renderSpineFace(
         titleStr + (subParts ? ` · ${subParts}` : ""),
         textMaxW
       );
-      ctx.fillText(single, centerX, centerY);
+      ctx.fillText(single, drawX, centerY);
     } else {
       ctx.font = `700 ${(isCompactCd ? 9 : 11) * spineScale * scale}px ${spineFont}`;
       const line1 = truncateTextWithEllipsis(ctx, titleStr, textMaxW);
       if (subParts) {
         const subOffset = (isCompactCd ? 6 : 7) * spineScale * scale;
-        ctx.fillText(line1, centerX, centerY - subOffset);
+        ctx.fillText(line1, drawX, centerY - subOffset);
         ctx.globalAlpha = 0.65;
         ctx.font = `500 ${(isCompactCd ? 7.5 : 9) * spineScale * scale}px ${spineFont}`;
         const line2 = truncateTextWithEllipsis(ctx, subParts, textMaxW);
-        ctx.fillText(line2, centerX, centerY + subOffset);
+        ctx.fillText(line2, drawX, centerY + subOffset);
         ctx.globalAlpha = 1;
       } else {
-        ctx.fillText(line1, centerX, centerY);
+        ctx.fillText(line1, drawX, centerY);
       }
     }
   }
@@ -1402,17 +1782,38 @@ function renderCdFrontBodyFace(
   const moreAlbumsScale = resolveModuleFontScale(card, "moreAlbums");
   const metaCols = resolveMetaColumnWidths(card);
 
+  const genreAlign = resolveModuleTextAlign(card, "genre");
+  const titleAlign = resolveModuleTextAlign(card, "title");
+  const personnelAlign = resolveModuleTextAlign(card, "personnel");
+  const editionMetaAlign = resolveModuleTextAlign(card, "editionMeta");
+  const taglineAlign = resolveModuleTextAlign(card, "tagline");
+  const editionInfoAlign = resolveModuleTextAlign(card, "editionInfo");
+  const awardsAlign = resolveModuleTextAlign(card, "awards");
+  const tracksAlign = resolveModuleTextAlign(card, "tracks");
+  const characteristicsAlign = resolveModuleTextAlign(card, "characteristics");
+  const coverCreditAlign = resolveModuleTextAlign(card, "coverCredit");
+
   let y = originY;
   const barY = y;
   y += barH + 4 * scale;
 
-  const genreSize = 13.5 * genreScale * scale;
-  const genreLineH = 16 * genreScale * scale;
+  const genreSize1x = 13.5 * genreScale;
+  const genreSize = genreSize1x * scale;
+  const genreLineH1x = 16 * genreScale;
+  const genreLineH = genreLineH1x * scale;
   const genreY = y;
-  mCtx.font = `700 ${genreSize}px ${genreFont}`;
-  setCtxLetterSpacing(mCtx, genreSize * -0.015);
-  const genreLines = wrapMixedText(mCtx, card.genre.trim() || "Genre / Style", contentW);
-  setCtxLetterSpacing(mCtx, 0);
+  const genreLines = measureCardLines({
+    mCtx,
+    text: card.genre.trim() || "Genre / Style",
+    maxWidthScaled: contentW,
+    scale,
+    fontWeight: 700,
+    fontSize1x: genreSize1x,
+    lineHeight1x: genreLineH1x,
+    fontFamily: genreFont,
+    letterSpacingEm: -0.015,
+    whiteSpace: "normal",
+  });
   y += genreLines.length * genreLineH + 6 * scale;
 
   const coverSize = contentW;
@@ -1421,12 +1822,22 @@ function renderCdFrontBodyFace(
     y += coverSize + 6 * scale;
   }
 
-  const titleSize = 15 * titleScale * scale;
-  const titleLineH = 17.5 * titleScale * scale;
-  mCtx.font = `700 ${titleSize}px ${titleFont}`;
-  setCtxLetterSpacing(mCtx, titleSize * -0.02);
-  const titleLines = wrapMixedText(mCtx, card.title.trim() || "Untitled Album", contentW);
-  setCtxLetterSpacing(mCtx, 0);
+  const titleSize1x = 15 * titleScale;
+  const titleSize = titleSize1x * scale;
+  const titleLineH1x = 17.5 * titleScale;
+  const titleLineH = titleLineH1x * scale;
+  const titleLines = measureCardLines({
+    mCtx,
+    text: card.title.trim() || "Untitled Album",
+    maxWidthScaled: contentW,
+    scale,
+    fontWeight: 700,
+    fontSize1x: titleSize1x,
+    lineHeight1x: titleLineH1x,
+    fontFamily: titleFont,
+    letterSpacingEm: -0.02,
+    whiteSpace: "normal",
+  });
   const titleY = y;
   y += titleLines.length * titleLineH + 3 * scale;
   const titleRuleY = y;
@@ -1436,27 +1847,73 @@ function renderCdFrontBodyFace(
   const leftColW = hasRightColumn ? dividerOffsetX - 8 * scale : contentW;
   const rightColW = hasRightColumn ? contentW - dividerOffsetX - 1 * scale - 8 * scale : 0;
 
-  mCtx.font = `500 ${8.5 * personnelScale * scale}px ${personnelFont}`;
-  const personnelLines = wrapMixedText(mCtx, card.personnel.trim() || "—", leftColW);
-  const personnelLineH = 11.5 * personnelScale * scale;
+  const personnelSize1x = 8.5 * personnelScale;
+  const personnelLineH1x = 11.5 * personnelScale;
+  const personnelLines = measureCardLines({
+    mCtx,
+    text: card.personnel.trim() || "—",
+    maxWidthScaled: leftColW,
+    scale,
+    fontWeight: 500,
+    fontSize1x: personnelSize1x,
+    lineHeight1x: personnelLineH1x,
+    fontFamily: personnelFont,
+    whiteSpace: "pre-line",
+  });
+  const personnelLineH = personnelLineH1x * scale;
   const leftH = personnelLines.length * personnelLineH;
 
-  mCtx.font = `500 ${8 * editionMetaScale * scale}px ${editionMetaFont}`;
+  const metaSize1x = 8 * editionMetaScale;
+  const metaLineH1x = 10.5 * editionMetaScale;
   const badgeGap = 3 * scale;
   const badgeRadius = 5 * scale;
   const badgeIndent = badgeRadius * 2 + badgeGap;
 
   const originalLines = hasOriginalMeta
-    ? wrapMixedText(mCtx, originalLine, Math.max(16 * scale, rightColW - badgeIndent))
+    ? measureCardLines({
+        mCtx,
+        text: originalLine,
+        maxWidthScaled: Math.max(16 * scale, rightColW - badgeIndent),
+        scale,
+        fontWeight: 500,
+        fontSize1x: metaSize1x,
+        lineHeight1x: metaLineH1x,
+        fontFamily: editionMetaFont,
+        tabularNums: true,
+        whiteSpace: "normal",
+      })
     : [];
   const reissueLines = hasReissueMeta
-    ? wrapMixedText(mCtx, reissueLine, Math.max(16 * scale, rightColW - badgeIndent))
+    ? measureCardLines({
+        mCtx,
+        text: reissueLine,
+        maxWidthScaled: Math.max(16 * scale, rightColW - badgeIndent),
+        scale,
+        fontWeight: 500,
+        fontSize1x: metaSize1x,
+        lineHeight1x: metaLineH1x,
+        fontFamily: editionMetaFont,
+        tabularNums: true,
+        whiteSpace: "normal",
+      })
     : [];
   const catalogLines = card.catalogNumber.trim()
-    ? wrapMixedText(mCtx, card.catalogNumber.trim(), Math.max(16 * scale, rightColW))
+    ? measureCardLines({
+        mCtx,
+        text: card.catalogNumber.trim(),
+        maxWidthScaled: Math.max(16 * scale, rightColW),
+        scale,
+        fontWeight: 500,
+        fontSize1x: metaSize1x,
+        lineHeight1x: metaLineH1x,
+        fontFamily: editionMetaFont,
+        letterSpacingEm: 0.01,
+        tabularNums: true,
+        whiteSpace: "normal",
+      })
     : [];
 
-  const rightLineH = 10.5 * editionMetaScale * scale;
+  const rightLineH = metaLineH1x * scale;
   let rightH = 0;
   if (originalLines.length > 0) rightH += originalLines.length * rightLineH;
   if (reissueLines.length > 0) {
@@ -1475,15 +1932,33 @@ function renderCdFrontBodyFace(
   const metaBottomRuleY = y;
   y += 1.5 * scale;
 
-  mCtx.font = `700 ${8.5 * taglineScale * scale}px ${taglineFont}`;
   const taglineLines = effectiveTagline
-    ? wrapMixedText(mCtx, effectiveTagline, contentW)
+    ? measureCardLines({
+        mCtx,
+        text: effectiveTagline,
+        maxWidthScaled: contentW,
+        scale,
+        fontWeight: 700,
+        fontSize1x: 8.5 * taglineScale,
+        lineHeight1x: 11.5 * taglineScale,
+        fontFamily: taglineFont,
+        whiteSpace: "pre-line",
+      })
     : [];
   const taglineLineH = 11.5 * taglineScale * scale;
 
-  mCtx.font = `400 ${7.2 * editionInfoScale * scale}px ${editionInfoFont}`;
   const editionLines = effectiveEditionInfo
-    ? wrapMixedText(mCtx, effectiveEditionInfo, contentW)
+    ? measureCardLines({
+        mCtx,
+        text: effectiveEditionInfo,
+        maxWidthScaled: contentW,
+        scale,
+        fontWeight: 400,
+        fontSize1x: 7.2 * editionInfoScale,
+        lineHeight1x: 10 * editionInfoScale,
+        fontFamily: editionInfoFont,
+        whiteSpace: "pre-line",
+      })
     : [];
   const editionLineH = 10 * editionInfoScale * scale;
 
@@ -1491,28 +1966,66 @@ function renderCdFrontBodyFace(
   const trackColW = isTwoColTracks ? (contentW - 8 * scale) / 2 : contentW;
   const trackLineH = 9.5 * tracksScale * scale;
 
-  mCtx.font = `400 ${7 * awardsScale * scale}px ${awardsFont}`;
-  const awardWrapped = awards.map((item) => {
-    return wrapMixedText(mCtx, item.trim(), contentW);
-  });
+  const awardWrapped = awards.map((item) =>
+    measureCardLines({
+      mCtx,
+      text: item.trim(),
+      maxWidthScaled: contentW,
+      scale,
+      fontWeight: 400,
+      fontSize1x: 7 * awardsScale,
+      lineHeight1x: 9.5 * awardsScale,
+      fontFamily: awardsFont,
+      whiteSpace: "pre-line",
+    })
+  );
   const awardLineH = 9.5 * awardsScale * scale;
 
-  mCtx.font = `400 ${7 * characteristicsScale * scale}px ${characteristicsFont}`;
-  const charWrapped = characteristics.map((para) => {
-    return wrapMixedText(mCtx, para.trim(), contentW);
-  });
+  const charWrapped = characteristics.map((para) =>
+    measureCardLines({
+      mCtx,
+      text: para.trim(),
+      maxWidthScaled: contentW,
+      scale,
+      fontWeight: 400,
+      fontSize1x: 7 * characteristicsScale,
+      lineHeight1x: 9.5 * characteristicsScale,
+      fontFamily: characteristicsFont,
+      whiteSpace: "pre-line",
+    })
+  );
   const charLineH = 9.5 * characteristicsScale * scale;
 
-  mCtx.font = `500 ${7 * coverCreditScale * scale}px ${coverCreditFont}`;
   const creditStr = resolvedCredit
     ? resolvedCredit.startsWith("*")
       ? resolvedCredit
       : `*${resolvedCredit}`
     : "";
-  const creditLines = creditStr ? wrapMixedText(mCtx, creditStr, contentW) : [];
-  mCtx.font = `400 ${7 * coverCreditScale * scale}px ${coverCreditFont}`;
+  const creditLines = creditStr
+    ? measureCardLines({
+        mCtx,
+        text: creditStr,
+        maxWidthScaled: contentW,
+        scale,
+        fontWeight: 500,
+        fontSize1x: 7 * coverCreditScale,
+        lineHeight1x: 9.5 * coverCreditScale,
+        fontFamily: coverCreditFont,
+        whiteSpace: "pre-wrap",
+      })
+    : [];
   const noteLines = card.coverArtNote.trim()
-    ? wrapMixedText(mCtx, card.coverArtNote.trim(), contentW)
+    ? measureCardLines({
+        mCtx,
+        text: card.coverArtNote.trim(),
+        maxWidthScaled: contentW,
+        scale,
+        fontWeight: 400,
+        fontSize1x: 7 * coverCreditScale,
+        lineHeight1x: 9.5 * coverCreditScale,
+        fontFamily: coverCreditFont,
+        whiteSpace: "pre-line",
+      })
     : [];
   const noteLineH = 9.5 * coverCreditScale * scale;
 
@@ -1525,13 +2038,18 @@ function renderCdFrontBodyFace(
   // Genre
   ctx.fillStyle = stock.inkHex;
   ctx.font = `700 ${genreSize}px ${genreFont}`;
-  setCtxLetterSpacing(ctx, genreSize * -0.015);
-  ctx.textAlign = "right";
-  ctx.textBaseline = "middle";
-  genreLines.forEach((line, i) => {
-    ctx.fillText(line, originX + faceW - padX, genreY + i * genreLineH + genreLineH / 2);
+  drawAlignedLinesBlock({
+    ctx,
+    lines: genreLines,
+    x: originX + padX,
+    startY: genreY,
+    lineHeightPx: genreLineH,
+    maxWidth: contentW,
+    scale,
+    fontSizePx: genreSize,
+    align: genreAlign,
+    baseLetterSpacingPx: genreSize * -0.015,
   });
-  setCtxLetterSpacing(ctx, 0);
 
   // Cover shadow + clipped rounded cover
   if (showCdCover) {
@@ -1601,24 +2119,36 @@ function renderCdFrontBodyFace(
   // Title
   ctx.fillStyle = stock.inkHex;
   ctx.font = `700 ${titleSize}px ${titleFont}`;
-  setCtxLetterSpacing(ctx, titleSize * -0.02);
-  ctx.textAlign = "left";
-  ctx.textBaseline = "middle";
-  titleLines.forEach((line, i) => {
-    ctx.fillText(line, originX + padX, titleY + i * titleLineH + titleLineH / 2);
+  drawAlignedLinesBlock({
+    ctx,
+    lines: titleLines,
+    x: originX + padX,
+    startY: titleY,
+    lineHeightPx: titleLineH,
+    maxWidth: contentW,
+    scale,
+    fontSizePx: titleSize,
+    align: titleAlign,
+    baseLetterSpacingPx: titleSize * -0.02,
   });
-  setCtxLetterSpacing(ctx, 0);
   ctx.fillStyle = stock.ruleHex;
   ctx.fillRect(originX + padX, titleRuleY, contentW, 1.5 * scale);
 
   // Personnel & metadata
   ctx.fillStyle = stock.inkHex;
-  ctx.font = `500 ${8.5 * personnelScale * scale}px ${personnelFont}`;
-  ctx.textAlign = "left";
-  ctx.textBaseline = "middle";
+  const personnelFontSizePx = 8.5 * personnelScale * scale;
+  ctx.font = `500 ${personnelFontSizePx}px ${personnelFont}`;
   const leftOffsetY = metaStartY + (metaContentH - leftH) / 2;
-  personnelLines.forEach((line, i) => {
-    ctx.fillText(line, originX + padX, leftOffsetY + i * personnelLineH + personnelLineH / 2);
+  drawAlignedLinesBlock({
+    ctx,
+    lines: personnelLines,
+    x: originX + padX,
+    startY: leftOffsetY,
+    lineHeightPx: personnelLineH,
+    maxWidth: leftColW,
+    scale,
+    fontSizePx: personnelFontSizePx,
+    align: personnelAlign,
   });
 
   if (hasRightColumn) {
@@ -1627,66 +2157,92 @@ function renderCdFrontBodyFace(
     ctx.fillRect(dividerX, metaStartY + 1 * scale, 1 * scale, Math.max(0, metaContentH - 2 * scale));
 
     let rY = metaStartY + (metaContentH - rightH) / 2;
-    ctx.font = `500 ${8 * editionMetaScale * scale}px ${editionMetaFont}`;
-    ctx.textAlign = "right";
-    const rightColMinBadgeCenterX = dividerX + 1 * scale + 8 * scale + badgeRadius;
+    const metaSizePx = 8 * editionMetaScale * scale;
+    const rightColStartX = dividerX + 1 * scale + 8 * scale;
+    const rightColEdgeX = originX + faceW - padX;
+    const availRightTextW = Math.max(16 * scale, rightColW - badgeIndent);
 
-    if (originalLines.length > 0) {
-      const origFirstW = ctx.measureText(originalLines[0]).width;
-      const origBadgeCenterY = rY + rightLineH / 2;
-      originalLines.forEach((line) => {
-        ctx.fillStyle = stock.inkHex;
-        ctx.textBaseline = "middle";
-        ctx.fillText(line, originX + faceW - padX, rY + rightLineH / 2);
-        rY += rightLineH;
+    const drawCdMetaBadgeBlock = (lines: MeasuredLine[], badgeChar: string) => {
+      if (lines.length === 0) return;
+      ctx.font = `500 ${metaSizePx}px ${editionMetaFont}`;
+      const line0W = Math.min(
+        availRightTextW,
+        lines[0].domWidthPx > 0 ? lines[0].domWidthPx * scale : ctx.measureText(lines[0].text).width
+      );
+      const badgeCenterY = rY + rightLineH / 2;
+      let textBoxX = rightColStartX + badgeIndent;
+      let badgeCenterX = rightColStartX + badgeRadius;
+      let textBoxW = availRightTextW;
+
+      if (editionMetaAlign === "right") {
+        badgeCenterX =
+          lines.length > 1
+            ? rightColStartX + badgeRadius
+            : Math.max(
+                rightColStartX + badgeRadius,
+                rightColEdgeX - line0W - badgeGap - badgeRadius
+              );
+      } else if (editionMetaAlign === "center" && lines.length === 1) {
+        const groupW = badgeIndent + line0W;
+        const groupStartX = rightColStartX + Math.max(0, (rightColW - groupW) / 2);
+        badgeCenterX = groupStartX + badgeRadius;
+        textBoxX = groupStartX + badgeIndent;
+        textBoxW = Math.max(1, line0W);
+      }
+
+      ctx.fillStyle = stock.inkHex;
+      drawAlignedLinesBlock({
+        ctx,
+        lines,
+        x: textBoxX,
+        startY: rY,
+        lineHeightPx: rightLineH,
+        maxWidth: textBoxW,
+        scale,
+        fontSizePx: metaSizePx,
+        align:
+          editionMetaAlign === "center" && lines.length === 1
+            ? "left"
+            : editionMetaAlign,
       });
+
       drawBadgeChar(
         ctx,
-        "首",
-        Math.max(
-          rightColMinBadgeCenterX,
-          originX + faceW - padX - origFirstW - badgeGap - badgeRadius
-        ),
-        origBadgeCenterY,
+        badgeChar,
+        badgeCenterX,
+        badgeCenterY,
         badgeRadius,
         stock.inkHex,
         stock.bgHex,
         scale * 0.86
       );
+      rY += lines.length * rightLineH;
+    };
+
+    if (originalLines.length > 0) {
+      drawCdMetaBadgeBlock(originalLines, "首");
       rY += 1.5 * scale;
     }
 
     if (reissueLines.length > 0) {
-      const reisFirstW = ctx.measureText(reissueLines[0]).width;
-      const reisBadgeCenterY = rY + rightLineH / 2;
-      reissueLines.forEach((line) => {
-        ctx.fillStyle = stock.inkHex;
-        ctx.textBaseline = "middle";
-        ctx.fillText(line, originX + faceW - padX, rY + rightLineH / 2);
-        rY += rightLineH;
-      });
-      drawBadgeChar(
-        ctx,
-        "再",
-        Math.max(
-          rightColMinBadgeCenterX,
-          originX + faceW - padX - reisFirstW - badgeGap - badgeRadius
-        ),
-        reisBadgeCenterY,
-        badgeRadius,
-        stock.inkHex,
-        stock.bgHex,
-        scale * 0.86
-      );
+      drawCdMetaBadgeBlock(reissueLines, "再");
       rY += 1.5 * scale;
     }
 
     if (catalogLines.length > 0) {
-      catalogLines.forEach((line) => {
-        ctx.fillStyle = stock.inkHex;
-        ctx.textBaseline = "middle";
-        ctx.fillText(line, originX + faceW - padX, rY + rightLineH / 2);
-        rY += rightLineH;
+      ctx.fillStyle = stock.inkHex;
+      ctx.font = `500 ${metaSizePx}px ${editionMetaFont}`;
+      drawAlignedLinesBlock({
+        ctx,
+        lines: catalogLines,
+        x: rightColStartX,
+        startY: rY,
+        lineHeightPx: rightLineH,
+        maxWidth: Math.max(16 * scale, rightColW),
+        scale,
+        fontSizePx: metaSizePx,
+        align: editionMetaAlign === "justify" ? "left" : editionMetaAlign,
+        baseLetterSpacingPx: metaSizePx * 0.01,
       });
     }
   }
@@ -1715,14 +2271,21 @@ function renderCdFrontBodyFace(
     switch (modId) {
       case "tagline": {
         curY += 3 * scale;
+        const taglineFontSizePx = 8.5 * taglineScale * scale;
         ctx.fillStyle = stock.inkHex;
-        ctx.font = `700 ${8.5 * taglineScale * scale}px ${taglineFont}`;
-        ctx.textAlign = "left";
-        ctx.textBaseline = "middle";
-        taglineLines.forEach((line, i) => {
-          ctx.fillText(line, originX + padX, curY + i * taglineLineH + taglineLineH / 2);
+        ctx.font = `700 ${taglineFontSizePx}px ${taglineFont}`;
+        curY = drawAlignedLinesBlock({
+          ctx,
+          lines: taglineLines,
+          x: originX + padX,
+          startY: curY,
+          lineHeightPx: taglineLineH,
+          maxWidth: contentW,
+          scale,
+          fontSizePx: taglineFontSizePx,
+          align: taglineAlign,
         });
-        curY += taglineLines.length * taglineLineH + 3 * scale;
+        curY += 3 * scale;
         break;
       }
       case "editionInfo": {
@@ -1731,16 +2294,25 @@ function renderCdFrontBodyFace(
         curY += 3 * scale;
         ctx.fillStyle = stock.inkHex;
         ctx.font = `700 ${7.5 * editionInfoScale * scale}px ${editionInfoFont}`;
-        ctx.textAlign = "left";
-        ctx.textBaseline = "middle";
-        ctx.fillText("版本信息", originX + padX, curY + subH / 2);
+        setCtxLetterSpacing(ctx, 7.5 * editionInfoScale * 0.02 * scale);
+        drawHeadingText(ctx, "版本信息", originX + padX, curY + subH / 2, contentW, editionInfoAlign);
+        setCtxLetterSpacing(ctx, 0);
         curY += subTotal;
 
-        ctx.font = `400 ${7.2 * editionInfoScale * scale}px ${editionInfoFont}`;
-        editionLines.forEach((line, i) => {
-          ctx.fillText(line, originX + padX, curY + i * editionLineH + editionLineH / 2);
+        const bodyFontSizePx = 7.2 * editionInfoScale * scale;
+        ctx.font = `400 ${bodyFontSizePx}px ${editionInfoFont}`;
+        curY = drawAlignedLinesBlock({
+          ctx,
+          lines: editionLines,
+          x: originX + padX,
+          startY: curY,
+          lineHeightPx: editionLineH,
+          maxWidth: contentW,
+          scale,
+          fontSizePx: bodyFontSizePx,
+          align: editionInfoAlign,
         });
-        curY += editionLines.length * editionLineH + 3 * scale;
+        curY += 3 * scale;
         break;
       }
       case "tracks": {
@@ -1749,27 +2321,57 @@ function renderCdFrontBodyFace(
         curY += 3 * scale;
         ctx.fillStyle = stock.inkHex;
         ctx.font = `700 ${7.5 * tracksScale * scale}px ${tracksFont}`;
-        ctx.textAlign = "left";
-        ctx.textBaseline = "middle";
-        ctx.fillText("曲目列表", originX + padX, curY + subH / 2);
+        setCtxLetterSpacing(ctx, 7.5 * tracksScale * 0.02 * scale);
+        drawHeadingText(ctx, "曲目列表", originX + padX, curY + subH / 2, contentW, tracksAlign);
+        setCtxLetterSpacing(ctx, 0);
         curY += subTotal;
 
-        ctx.font = `400 ${7 * tracksScale * scale}px ${tracksFont}`;
+        const cdTrackFontSizePx = 7 * tracksScale * scale;
+        const cdTrackAlign = tracksAlign === "justify" ? "left" : tracksAlign;
+        ctx.font = `400 ${cdTrackFontSizePx}px ${tracksFont}`;
+        ctx.textBaseline = "middle";
         if (isTwoColTracks) {
           const col2X = originX + padX + trackColW + 8 * scale;
           for (let i = 0; i < tracks.length; i += 2) {
             const leftText = truncateTextWithEllipsis(ctx, tracks[i], trackColW);
-            ctx.fillText(leftText, originX + padX, curY + trackLineH / 2);
+            drawMeasuredLine({
+              ctx,
+              line: { text: leftText, domWidthPx: 0, isParagraphEnd: true },
+              x: originX + padX,
+              centerY: curY + trackLineH / 2,
+              maxWidth: trackColW,
+              scale,
+              fontSizePx: cdTrackFontSizePx,
+              align: cdTrackAlign,
+            });
             if (tracks[i + 1]) {
               const rightText = truncateTextWithEllipsis(ctx, tracks[i + 1], trackColW);
-              ctx.fillText(rightText, col2X, curY + trackLineH / 2);
+              drawMeasuredLine({
+                ctx,
+                line: { text: rightText, domWidthPx: 0, isParagraphEnd: true },
+                x: col2X,
+                centerY: curY + trackLineH / 2,
+                maxWidth: trackColW,
+                scale,
+                fontSizePx: cdTrackFontSizePx,
+                align: cdTrackAlign,
+              });
             }
             curY += trackLineH + (i + 2 < tracks.length ? 1 * scale : 0);
           }
         } else {
           tracks.forEach((t, tIdx) => {
             const tClip = truncateTextWithEllipsis(ctx, t, contentW);
-            ctx.fillText(tClip, originX + padX, curY + trackLineH / 2);
+            drawMeasuredLine({
+              ctx,
+              line: { text: tClip, domWidthPx: 0, isParagraphEnd: true },
+              x: originX + padX,
+              centerY: curY + trackLineH / 2,
+              maxWidth: contentW,
+              scale,
+              fontSizePx: cdTrackFontSizePx,
+              align: cdTrackAlign,
+            });
             curY += trackLineH + (tIdx < tracks.length - 1 ? 1 * scale : 0);
           });
         }
@@ -1782,17 +2384,25 @@ function renderCdFrontBodyFace(
         curY += 3 * scale;
         ctx.fillStyle = stock.inkHex;
         ctx.font = `700 ${7.5 * awardsScale * scale}px ${awardsFont}`;
-        ctx.textAlign = "left";
-        ctx.textBaseline = "middle";
-        ctx.fillText("奖项/评价", originX + padX, curY + subH / 2);
+        setCtxLetterSpacing(ctx, 7.5 * awardsScale * 0.02 * scale);
+        drawHeadingText(ctx, "奖项/评价", originX + padX, curY + subH / 2, contentW, awardsAlign);
+        setCtxLetterSpacing(ctx, 0);
         curY += subTotal;
 
+        const awardFontSizePx = 7 * awardsScale * scale;
         awardWrapped.forEach((lines, aIdx) => {
-          ctx.font = `400 ${7 * awardsScale * scale}px ${awardsFont}`;
-          lines.forEach((line, lIdx) => {
-            ctx.fillText(line, originX + padX, curY + lIdx * awardLineH + awardLineH / 2);
+          ctx.font = `400 ${awardFontSizePx}px ${awardsFont}`;
+          curY = drawAlignedLinesBlock({
+            ctx,
+            lines,
+            x: originX + padX,
+            startY: curY,
+            lineHeightPx: awardLineH,
+            maxWidth: contentW,
+            scale,
+            fontSizePx: awardFontSizePx,
+            align: awardsAlign,
           });
-          curY += lines.length * awardLineH;
           if (aIdx < awardWrapped.length - 1) curY += 2 * scale;
         });
         curY += 3 * scale;
@@ -1804,17 +2414,25 @@ function renderCdFrontBodyFace(
         curY += 3 * scale;
         ctx.fillStyle = stock.inkHex;
         ctx.font = `700 ${7.5 * characteristicsScale * scale}px ${characteristicsFont}`;
-        ctx.textAlign = "left";
-        ctx.textBaseline = "middle";
-        ctx.fillText("音乐特性", originX + padX, curY + subH / 2);
+        setCtxLetterSpacing(ctx, 7.5 * characteristicsScale * 0.02 * scale);
+        drawHeadingText(ctx, "音乐特性", originX + padX, curY + subH / 2, contentW, characteristicsAlign);
+        setCtxLetterSpacing(ctx, 0);
         curY += subTotal;
 
+        const charFontSizePx = 7 * characteristicsScale * scale;
         charWrapped.forEach((lines, cIdx) => {
-          ctx.font = `400 ${7 * characteristicsScale * scale}px ${characteristicsFont}`;
-          lines.forEach((line, lIdx) => {
-            ctx.fillText(line, originX + padX, curY + lIdx * charLineH + charLineH / 2);
+          ctx.font = `400 ${charFontSizePx}px ${characteristicsFont}`;
+          curY = drawAlignedLinesBlock({
+            ctx,
+            lines,
+            x: originX + padX,
+            startY: curY,
+            lineHeightPx: charLineH,
+            maxWidth: contentW,
+            scale,
+            fontSizePx: charFontSizePx,
+            align: characteristicsAlign,
           });
-          curY += lines.length * charLineH;
           if (cIdx < charWrapped.length - 1) curY += 2 * scale;
         });
         curY += 3 * scale;
@@ -1824,23 +2442,37 @@ function renderCdFrontBodyFace(
         curY += 3 * scale;
         ctx.fillStyle = stock.inkHex;
         ctx.globalAlpha = 0.9;
-        ctx.textAlign = "left";
-        ctx.textBaseline = "middle";
+        const creditFontSizePx = 7 * coverCreditScale * scale;
 
         if (creditLines.length > 0) {
-          ctx.font = `500 ${7 * coverCreditScale * scale}px ${coverCreditFont}`;
-          creditLines.forEach((line, i) => {
-            ctx.fillText(line, originX + padX, curY + i * noteLineH + noteLineH / 2);
+          ctx.font = `500 ${creditFontSizePx}px ${coverCreditFont}`;
+          curY = drawAlignedLinesBlock({
+            ctx,
+            lines: creditLines,
+            x: originX + padX,
+            startY: curY,
+            lineHeightPx: noteLineH,
+            maxWidth: contentW,
+            scale,
+            fontSizePx: creditFontSizePx,
+            align: coverCreditAlign,
           });
-          curY += creditLines.length * noteLineH + (noteLines.length > 0 ? 2.5 * scale : 0);
+          curY += noteLines.length > 0 ? 2.5 * scale : 0;
         }
 
         if (noteLines.length > 0) {
-          ctx.font = `400 ${7 * coverCreditScale * scale}px ${coverCreditFont}`;
-          noteLines.forEach((line, i) => {
-            ctx.fillText(line, originX + padX, curY + i * noteLineH + noteLineH / 2);
+          ctx.font = `400 ${creditFontSizePx}px ${coverCreditFont}`;
+          curY = drawAlignedLinesBlock({
+            ctx,
+            lines: noteLines,
+            x: originX + padX,
+            startY: curY,
+            lineHeightPx: noteLineH,
+            maxWidth: contentW,
+            scale,
+            fontSizePx: creditFontSizePx,
+            align: coverCreditAlign,
           });
-          curY += noteLines.length * noteLineH;
         }
         ctx.globalAlpha = 1;
         curY += 3 * scale;
@@ -1852,9 +2484,11 @@ function renderCdFrontBodyFace(
         curY += 3 * scale;
         ctx.fillStyle = stock.inkHex;
         ctx.font = `700 ${7.5 * moreAlbumsScale * scale}px ${moreAlbumsFont}`;
+        setCtxLetterSpacing(ctx, 7.5 * moreAlbumsScale * 0.02 * scale);
         ctx.textAlign = "left";
         ctx.textBaseline = "middle";
         ctx.fillText("更多专辑", originX + padX, curY + subH / 2);
+        setCtxLetterSpacing(ctx, 0);
         curY += subTotal;
 
         const gap = 4 * scale;

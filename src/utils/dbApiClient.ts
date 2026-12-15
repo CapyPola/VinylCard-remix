@@ -8,12 +8,15 @@ import type {
   UserProfile,
   UserTitleTier,
 } from "../types/user";
+import { registerCosPublicDomain } from "../components/VinylCard";
 
 export interface DbStatusResponse {
   ok: boolean;
   engine: "sqlite";
   adminInitialized: boolean;
   envAdminPasswordSet: boolean;
+  cosEnabled?: boolean;
+  cosPublicDomain?: string;
   authenticated: boolean;
   user: UserProfile | null;
 }
@@ -69,6 +72,8 @@ export interface AdminDbMetaResponse {
   dbSizeBytes: number;
   uploadSizeBytes: number;
   uploadFileCount: number;
+  cosEnabled?: boolean;
+  cosPublicDomain?: string;
   tables: AdminTableMeta[];
 }
 
@@ -79,6 +84,18 @@ export interface AdminTableRowsResponse {
   page: number;
   pageSize: number;
   rows: Array<Record<string, unknown>>;
+}
+
+export interface ReleaseUpdateEntry {
+  id: string;
+  version: string;
+  title: string;
+  summary: string;
+  contentMd: string;
+  authorId: string;
+  authorName: string;
+  publishedAt: number;
+  updatedAt: number;
 }
 
 export class DbApiError extends Error {
@@ -125,8 +142,12 @@ async function dbFetch<T>(
   return payload as T;
 }
 
-export function fetchDbStatus(): Promise<DbStatusResponse> {
-  return dbFetch<DbStatusResponse>("/api/db/status");
+export async function fetchDbStatus(): Promise<DbStatusResponse> {
+  const res = await dbFetch<DbStatusResponse>("/api/db/status");
+  if (res.cosPublicDomain) {
+    registerCosPublicDomain(res.cosPublicDomain);
+  }
+  return res;
 }
 
 export function fetchCurrentDbUser(): Promise<{ ok: boolean; user: UserProfile | null }> {
@@ -317,8 +338,12 @@ export function deleteNotificationDb(id: string): Promise<{ ok: boolean }> {
   });
 }
 
-export function fetchAdminDbMeta(): Promise<AdminDbMetaResponse> {
-  return dbFetch<AdminDbMetaResponse>("/api/admin/db/meta");
+export async function fetchAdminDbMeta(): Promise<AdminDbMetaResponse> {
+  const res = await dbFetch<AdminDbMetaResponse>("/api/admin/db/meta");
+  if (res.cosPublicDomain) {
+    registerCosPublicDomain(res.cosPublicDomain);
+  }
+  return res;
 }
 
 export function fetchAdminTableRows(params: {
@@ -382,6 +407,7 @@ export function optimizeDatabase(): Promise<{
   beforeBytes: number;
   afterBytes: number;
   extractedImages: number;
+  migratedToCos?: number;
 }> {
   return dbFetch("/api/admin/db/optimize", {
     method: "POST",
@@ -414,4 +440,73 @@ export async function downloadDbBackup(): Promise<void> {
   a.click();
   a.remove();
   URL.revokeObjectURL(url);
+}
+
+export function fetchLatestRelease(): Promise<{
+  ok: boolean;
+  release: ReleaseUpdateEntry | null;
+}> {
+  return dbFetch("/api/db/releases/latest");
+}
+
+export function fetchReleases(): Promise<{
+  ok: boolean;
+  releases: ReleaseUpdateEntry[];
+}> {
+  return dbFetch("/api/db/releases");
+}
+
+export function createAdminRelease(input: {
+  version: string;
+  title: string;
+  summary?: string;
+  contentMd: string;
+}): Promise<{ ok: boolean; release: ReleaseUpdateEntry }> {
+  return dbFetch("/api/admin/releases", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function updateAdminRelease(
+  id: string,
+  input: {
+    version: string;
+    title: string;
+    summary?: string;
+    contentMd: string;
+  }
+): Promise<{ ok: boolean; release: ReleaseUpdateEntry }> {
+  return dbFetch(`/api/admin/releases/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}
+
+export function deleteAdminRelease(id: string): Promise<{ ok: boolean; id: string }> {
+  return dbFetch(`/api/admin/releases/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
+export interface WeComAdminStatus {
+  configured: boolean;
+  toUser: string;
+  missingFields: string[];
+}
+
+export function fetchAdminWeComStatus(): Promise<{
+  ok: boolean;
+  status: WeComAdminStatus;
+}> {
+  return dbFetch("/api/admin/wecom/status");
+}
+
+export function sendAdminWeComTest(): Promise<{
+  ok: boolean;
+  message: string;
+}> {
+  return dbFetch("/api/admin/wecom/test", {
+    method: "POST",
+  });
 }

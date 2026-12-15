@@ -80,7 +80,15 @@ const FIELD_LABELS: Record<string, string> = {
   category: "分类",
   content: "内容",
   type: "类型",
-  read: "已读",
+  is_read: "已读状态",
+  recipient_user_id: "接收用户 ID",
+  subject: "邮件主题",
+  preview_text: "摘要预览",
+  body: "正文内容",
+  sender_name: "发件人",
+  related_card_json: "关联卡片 JSON",
+  applicant_user_id: "申请人 ID",
+  applicant_name: "申请人昵称",
   filename: "文件名",
   public_url: "访问路径",
   mime_type: "MIME 类型",
@@ -88,12 +96,19 @@ const FIELD_LABELS: Record<string, string> = {
   uploaded_by: "上传者",
   related_entry_id: "关联条目 ID",
   token_hash: "会话摘要",
+  version: "版本号",
+  summary: "更新摘要",
+  content_md: "更新详情 (Markdown)",
 };
 
 function formatCellPreview(col: string, val: unknown): string {
   if (val === null || val === undefined) return "—";
   if (typeof val === "number") {
     if (col === "size_bytes") return formatBytes(val);
+    if (col === "is_read") return val === 1 ? "已读 (1)" : "未读 (0)";
+    if (col === "auto_sync_archive" || col === "public_profile") {
+      return val === 1 ? "开启 (1)" : "关闭 (0)";
+    }
     if (
       col.endsWith("_at") &&
       val > 1_000_000_000_000 &&
@@ -386,10 +401,15 @@ export const DatabaseAdminPanel: React.FC<DatabaseAdminPanelProps> = ({
     try {
       const res = await optimizeDatabase();
       const savedBytes = Math.max(0, res.beforeBytes - res.afterBytes);
-      showToast(
-        "success",
-        `优化完成：提取 ${res.extractedImages} 张内嵌图片，体积从 ${formatBytes(res.beforeBytes)} 降至 ${formatBytes(res.afterBytes)}（释放 ${formatBytes(savedBytes)}）`
+      const migratedCount = res.migratedToCos ?? 0;
+      const parts = [`提取 ${res.extractedImages} 张内嵌图片`];
+      if (migratedCount > 0) {
+        parts.push(`迁移 ${migratedCount} 张本地图片至 COS`);
+      }
+      parts.push(
+        `体积从 ${formatBytes(res.beforeBytes)} 降至 ${formatBytes(res.afterBytes)}（释放 ${formatBytes(savedBytes)}）`
       );
+      showToast("success", `优化完成：${parts.join("，")}`);
       await loadMetaAndRows();
     } catch (err) {
       showToast("error", err instanceof Error ? err.message : "数据库优化失败");
@@ -492,7 +512,7 @@ export const DatabaseAdminPanel: React.FC<DatabaseAdminPanelProps> = ({
           col === "size_bytes" ||
           col === "auto_sync_archive" ||
           col === "public_profile" ||
-          col === "read")
+          col === "is_read")
       ) {
         const num = Number(rawStr);
         payload[col] = Number.isFinite(num) ? num : rawStr;
@@ -810,13 +830,15 @@ export const DatabaseAdminPanel: React.FC<DatabaseAdminPanelProps> = ({
         <div className="rounded-2xl border border-black/[0.06] bg-black/[0.025] px-3.5 py-3 dark:border-white/[0.08] dark:bg-white/[0.04]">
           <div className="flex items-center gap-1.5 text-[11px] text-[#6E6E73] dark:text-[#98989D]">
             <HardDrive className="h-3.5 w-3.5" />
-            <span>图片目录占用</span>
+            <span>{meta?.cosEnabled ? "媒体外置存储 (COS)" : "图片目录占用"}</span>
           </div>
           <div className="mt-1 text-base font-bold text-[#1D1D1F] tabular-nums dark:text-[#F5F5F7]">
-            {formatBytes(meta?.uploadSizeBytes ?? 0)}
+            {meta?.cosEnabled ? "已接入腾讯云 COS" : formatBytes(meta?.uploadSizeBytes ?? 0)}
           </div>
-          <div className="text-[10px] text-[#86868B] tabular-nums dark:text-[#8E8E93]">
-            共 {meta?.uploadFileCount ?? 0} 个本地文件
+          <div className="truncate text-[10px] text-[#86868B] tabular-nums dark:text-[#8E8E93]">
+            {meta?.cosEnabled
+              ? `本地残留 ${meta?.uploadFileCount ?? 0} 个 · ${meta.cosPublicDomain || "默认源站"}`
+              : `共 ${meta?.uploadFileCount ?? 0} 个本地文件`}
           </div>
         </div>
         <div className="rounded-2xl border border-black/[0.06] bg-black/[0.025] px-3.5 py-3 dark:border-white/[0.08] dark:bg-white/[0.04]">
@@ -985,10 +1007,10 @@ export const DatabaseAdminPanel: React.FC<DatabaseAdminPanelProps> = ({
           </div>
 
           {/* Data Grid */}
-          <div className="overflow-x-auto rounded-xl border border-black/[0.06] bg-white/55 dark:border-white/[0.08] dark:bg-black/20">
+          <div className="vc-db-scrollbar max-h-[56vh] overflow-auto rounded-xl border border-black/[0.06] bg-white/55 dark:border-white/[0.08] dark:bg-black/20">
             <table className="w-full border-collapse text-left text-xs">
               <thead>
-                <tr className="border-b border-black/[0.06] bg-black/[0.03] text-[#6E6E73] dark:border-white/[0.08] dark:bg-white/[0.04] dark:text-[#98989D]">
+                <tr className="sticky top-0 z-10 border-b border-black/[0.06] bg-[#F4F4F6]/95 text-[#6E6E73] backdrop-blur-sm dark:border-white/[0.08] dark:bg-[#232326]/95 dark:text-[#98989D]">
                   {(activeSchema.allowEdit || activeSchema.allowDelete) && (
                     <th className="sticky left-0 z-10 bg-[#F2F2F2]/95 px-3 py-2 font-semibold whitespace-nowrap dark:bg-[#1E1E20]/95">
                       操作
@@ -1165,7 +1187,7 @@ export const DatabaseAdminPanel: React.FC<DatabaseAdminPanelProps> = ({
                       </button>
                     </div>
 
-                    <div className="flex-1 space-y-3 overflow-y-auto px-5 py-4">
+                    <div className="vc-db-scrollbar flex-1 space-y-3 overflow-y-auto px-5 py-4">
                       {modalError && (
                         <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-700 dark:text-red-300">
                           {modalError}
@@ -1184,7 +1206,11 @@ export const DatabaseAdminPanel: React.FC<DatabaseAdminPanelProps> = ({
                             isJson ||
                             col === "bio" ||
                             col === "content" ||
+                            col === "body" ||
+                            col === "preview_text" ||
                             col === "review_note" ||
+                            col === "summary" ||
+                            col === "content_md" ||
                             col === "cover_url" ||
                             col === "avatar_url";
                           return (

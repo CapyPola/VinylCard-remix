@@ -142,6 +142,41 @@ export function resolveModuleFontScale(
   return Math.max(1, Math.min(2, raw / 100));
 }
 
+export type CardTextAlign = "left" | "center" | "right" | "justify";
+
+export const CARD_TEXT_ALIGN_OPTIONS: Array<{
+  value: CardTextAlign;
+  label: string;
+}> = [
+  { value: "left", label: "靠左对齐" },
+  { value: "center", label: "居中对齐" },
+  { value: "right", label: "靠右对齐" },
+  { value: "justify", label: "两端对齐" },
+];
+
+export function supportsModuleTextAlign(moduleId: CardTextModuleId): boolean {
+  return moduleId !== "moreAlbums" && moduleId !== "backPurchase";
+}
+
+export function getDefaultModuleTextAlign(moduleId: CardTextModuleId): CardTextAlign {
+  if (moduleId === "genre" || moduleId === "editionMeta") return "right";
+  if (moduleId === "spine") return "center";
+  if (moduleId === "tracks" || moduleId === "moreAlbums") return "left";
+  return "justify";
+}
+
+export function resolveModuleTextAlign(
+  card: Pick<VinylCardData, "moduleTextAligns">,
+  moduleId: CardTextModuleId
+): CardTextAlign {
+  const raw = card.moduleTextAligns?.[moduleId];
+  if (raw === "left" || raw === "center" || raw === "right" || raw === "justify") {
+    if (moduleId === "spine" && raw === "justify") return "center";
+    return raw;
+  }
+  return getDefaultModuleTextAlign(moduleId);
+}
+
 function estimateWeightedMetaLength(text: string): number {
   let weight = 0;
   for (const ch of text) {
@@ -297,6 +332,7 @@ export interface VinylCardData {
   coverArtNote: string;
   moduleFonts?: Partial<Record<CardTextModuleId, CardFontPresetId>>;
   moduleFontSizes?: Partial<Record<CardTextModuleId, number>>;
+  moduleTextAligns?: Partial<Record<CardTextModuleId, CardTextAlign>>;
   paperStock: PaperStock;
   printSize: PrintSize;
   cardFormat?: "lp" | "cd";
@@ -1108,6 +1144,9 @@ export const ADVENTURE_PRESET: VinylCardData = {
   coverRadius: DEFAULT_COVER_RADIUS_PCT,
   moduleFonts: (rawAdventure.moduleFonts ?? {}) as Partial<
     Record<CardTextModuleId, CardFontPresetId>
+  >,
+  moduleTextAligns: (rawAdventure.moduleTextAligns ?? {}) as Partial<
+    Record<CardTextModuleId, CardTextAlign>
   >,
 };
 

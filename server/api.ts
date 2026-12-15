@@ -16,6 +16,23 @@ import {
   verifyPassword,
   type UploadCategory,
 } from "./db.ts";
+import {
+  deleteObjectFromCos,
+  getCosPublicBaseUrl,
+  isCosConfigured,
+  uploadBufferToCos,
+} from "./cos.ts";
+import {
+  getWeComSafeStatus,
+  sendWeComReviewNotification,
+  sendWeComTestNotification,
+} from "./wecom.ts";
+
+function resolvePublicAppUrl(): string {
+  const raw = (process.env.APP_URL || "").trim().replace(/\/+$/, "");
+  if (!raw || raw === "MY_APP_URL") return "";
+  return /^https?:\/\//i.test(raw) ? raw : "";
+}
 
 const SESSION_COOKIE_NAME = "vc_session";
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30; // 30 days
@@ -93,11 +110,19 @@ async function verifyEmailDomainDeliverable(
   return { ok: false, error: "该邮箱域名无法接收邮件，请填写真实有效的邮箱" };
 }
 
-function persistDataUrlToDisk(
+const EXT_TO_MIME: Record<string, string> = {
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  webp: "image/webp",
+  gif: "image/gif",
+};
+
+async function persistDataUrlMedia(
   category: UploadCategory,
   dataUrl: string,
   uploadedBy: string
-): { url: string; extracted: boolean } | null {
+): Promise<{ url: string; extracted: boolean } | null> {
   if (!dataUrl || !dataUrl.startsWith("data:image/")) return null;
   const match = dataUrl.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,([A-Za-z0-9+/=\s]+)$/);
   if (!match) return null;
@@ -111,6 +136,34 @@ function persistDataUrlToDisk(
   const hash = crypto.createHash("sha256").update(buffer).digest("hex").slice(0, 20);
   const id = `media-${category}-${hash}`;
   const filename = `${id}.${ext}`;
+  const db = getDb();
+
+  const existingRow = db
+    .prepare("SELECT public_url FROM media_files WHERE id = ?")
+    .get(id) as { public_url: string } | undefined;
+
+  if (isCosConfigured()) {
+    if (existingRow?.public_url && /^https?:\/\//i.test(existingRow.public_url)) {
+      return { url: existingRow.public_url, extracted: false };
+    }
+    try {
+      const uploaded = await uploadBufferToCos({
+        category,
+        filename,
+        buffer,
+        mimeType: mime,
+      });
+      db.prepare(
+        `INSERT INTO media_files (id, category, filename, public_url, mime_type, size_bytes, uploaded_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET public_url = excluded.public_url`
+      ).run(id, category, filename, uploaded.url, mime, buffer.length, uploadedBy, Date.now());
+      return { url: uploaded.url, extracted: true };
+    } catch (err) {
+      console.error("[COS] Upload failed in persistDataUrlMedia, falling back to local disk:", err);
+    }
+  }
+
   const destPath = resolveSafeUploadPath(category, filename);
   if (!destPath) return null;
   const publicUrl = `/uploads/${category}/${filename}`;
@@ -119,51 +172,124 @@ function persistDataUrlToDisk(
   if (!fs.existsSync(destPath)) {
     fs.mkdirSync(path.dirname(destPath), { recursive: true });
     fs.writeFileSync(destPath, buffer);
-    getDb()
-      .prepare(
-        `INSERT OR IGNORE INTO media_files (id, category, filename, public_url, mime_type, size_bytes, uploaded_by, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      .run(id, category, filename, publicUrl, mime, buffer.length, uploadedBy, Date.now());
+    db.prepare(
+      `INSERT OR IGNORE INTO media_files (id, category, filename, public_url, mime_type, size_bytes, uploaded_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(id, category, filename, publicUrl, mime, buffer.length, uploadedBy, Date.now());
     extracted = true;
   }
   return { url: publicUrl, extracted };
 }
 
-function externalizeCardDataUrls(
+async function migrateLocalUploadUrlToCos(
+  localUrl: string,
+  uploadedBy: string,
+  localToCosCache?: Map<string, string>
+): Promise<string | null> {
+  if (!isCosConfigured()) return null;
+  const trimmed = (localUrl || "").trim();
+  const match = trimmed.match(/^\/uploads\/(covers|more-albums|avatars)\/([a-zA-Z0-9._-]+)$/);
+  if (!match) return null;
+
+  const cached = localToCosCache?.get(trimmed);
+  if (cached) return cached;
+
+  const category = match[1] as UploadCategory;
+  const filename = match[2];
+  const localPath = resolveSafeUploadPath(category, filename);
+  if (!localPath || !fs.existsSync(localPath)) return null;
+
+  const ext = path.extname(filename).replace(/^\./, "").toLowerCase();
+  const mime = EXT_TO_MIME[ext] || "image/jpeg";
+  const buffer = fs.readFileSync(localPath);
+  if (buffer.length === 0) return null;
+
+  try {
+    const uploaded = await uploadBufferToCos({
+      category,
+      filename,
+      buffer,
+      mimeType: mime,
+    });
+    const db = getDb();
+    const updated = db
+      .prepare("UPDATE media_files SET public_url = ? WHERE public_url = ?")
+      .run(uploaded.url, trimmed);
+    if (Number(updated.changes) === 0) {
+      const id = path.basename(filename, path.extname(filename)) || `media-${category}-${Date.now()}`;
+      db.prepare(
+        `INSERT OR IGNORE INTO media_files (id, category, filename, public_url, mime_type, size_bytes, uploaded_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(id, category, filename, uploaded.url, mime, buffer.length, uploadedBy, Date.now());
+    }
+    localToCosCache?.set(trimmed, uploaded.url);
+    return uploaded.url;
+  } catch (err) {
+    console.warn(`[COS] Failed to migrate ${trimmed}:`, err instanceof Error ? err.message : err);
+    return null;
+  }
+}
+
+async function externalizeCardDataUrls(
   card: Record<string, unknown>,
-  uploadedBy: string
-): { card: Record<string, unknown>; extractedCount: number; changed: boolean } {
+  uploadedBy: string,
+  options?: { migrateLocalUploadsToCos?: boolean; localToCosCache?: Map<string, string> }
+): Promise<{
+  card: Record<string, unknown>;
+  extractedCount: number;
+  migratedCount: number;
+  changed: boolean;
+}> {
   const next: Record<string, unknown> = { ...card };
   let extractedCount = 0;
+  let migratedCount = 0;
   let changed = false;
 
-  const replaceSingle = (val: unknown, category: UploadCategory): unknown => {
-    if (typeof val === "string" && val.startsWith("data:image/")) {
-      const saved = persistDataUrlToDisk(category, val, uploadedBy);
-      if (saved) {
-        changed = true;
-        if (saved.extracted) extractedCount += 1;
-        return saved.url;
+  const replaceSingle = async (val: unknown, category: UploadCategory): Promise<unknown> => {
+    if (typeof val === "string") {
+      if (val.startsWith("data:image/")) {
+        const saved = await persistDataUrlMedia(category, val, uploadedBy);
+        if (saved) {
+          changed = true;
+          if (saved.extracted) extractedCount += 1;
+          return saved.url;
+        }
+      } else if (options?.migrateLocalUploadsToCos && val.startsWith("/uploads/")) {
+        const cosUrl = await migrateLocalUploadUrlToCos(
+          val,
+          uploadedBy,
+          options.localToCosCache
+        );
+        if (cosUrl) {
+          changed = true;
+          migratedCount += 1;
+          return cosUrl;
+        }
       }
     }
     return val;
   };
 
   if ("coverUrl" in next) {
-    next.coverUrl = replaceSingle(next.coverUrl, "covers");
+    next.coverUrl = await replaceSingle(next.coverUrl, "covers");
   }
   if (Array.isArray(next.allImages)) {
-    next.allImages = next.allImages.map((item) => replaceSingle(item, "covers"));
+    next.allImages = await Promise.all(
+      next.allImages.map((item) => replaceSingle(item, "covers"))
+    );
   }
   if (Array.isArray(next.cdMoreAlbums)) {
-    next.cdMoreAlbums = next.cdMoreAlbums.map((item) => replaceSingle(item, "more-albums"));
+    next.cdMoreAlbums = await Promise.all(
+      next.cdMoreAlbums.map((item) => replaceSingle(item, "more-albums"))
+    );
   }
   if (Array.isArray(next.lpMoreAlbums)) {
-    next.lpMoreAlbums = next.lpMoreAlbums.map((item) => replaceSingle(item, "more-albums"));
+    next.lpMoreAlbums = await Promise.all(
+      next.lpMoreAlbums.map((item) => replaceSingle(item, "more-albums"))
+    );
   }
 
-  return { card: next, extractedCount, changed };
+  return { card: next, extractedCount, migratedCount, changed };
 }
 
 function mapCommunityCardRow(r: Record<string, unknown>) {
@@ -457,6 +583,8 @@ interface AdminTableSchema {
   columns: string[];
   hiddenColumns?: string[];
   readonlyColumns?: string[];
+  nullableColumns?: string[];
+  integerColumns?: string[];
   jsonColumns?: string[];
   searchColumns: string[];
   orderBy: string;
@@ -484,6 +612,7 @@ const ADMIN_TABLE_SCHEMAS: Record<string, AdminTableSchema> = {
     ],
     hiddenColumns: ["password_hash"],
     readonlyColumns: ["id", "created_at", "last_login_at"],
+    integerColumns: ["created_at", "last_login_at"],
     searchColumns: ["id", "username", "nickname", "email", "bio"],
     orderBy: "created_at DESC",
     allowCreate: false,
@@ -503,6 +632,7 @@ const ADMIN_TABLE_SCHEMAS: Record<string, AdminTableSchema> = {
       "updated_at",
     ],
     readonlyColumns: ["user_id"],
+    integerColumns: ["auto_sync_archive", "public_profile", "updated_at"],
     searchColumns: ["user_id", "default_format", "default_paper_stock"],
     orderBy: "updated_at DESC",
     allowCreate: false,
@@ -525,6 +655,7 @@ const ADMIN_TABLE_SCHEMAS: Record<string, AdminTableSchema> = {
       "updated_at",
     ],
     readonlyColumns: ["id"],
+    integerColumns: ["updated_at"],
     jsonColumns: ["card_json"],
     searchColumns: ["id", "user_id", "title", "artist", "catalog_number"],
     orderBy: "updated_at DESC",
@@ -556,6 +687,12 @@ const ADMIN_TABLE_SCHEMAS: Record<string, AdminTableSchema> = {
       "published_at",
     ],
     readonlyColumns: ["id"],
+    nullableColumns: [
+      "reviewed_at",
+      "duplicate_of_entry_id",
+      "duplicate_catalog_number",
+    ],
+    integerColumns: ["reviewed_at", "published_at"],
     jsonColumns: ["card_json"],
     searchColumns: [
       "id",
@@ -575,6 +712,7 @@ const ADMIN_TABLE_SCHEMAS: Record<string, AdminTableSchema> = {
     description: "用户与社区卡片之间的收藏关系（联合主键）",
     primaryKey: ["user_id", "entry_id"],
     columns: ["user_id", "entry_id", "created_at"],
+    integerColumns: ["created_at"],
     searchColumns: ["user_id", "entry_id"],
     orderBy: "created_at DESC",
     allowCreate: true,
@@ -596,6 +734,7 @@ const ADMIN_TABLE_SCHEMAS: Record<string, AdminTableSchema> = {
       "created_at",
     ],
     readonlyColumns: ["id"],
+    integerColumns: ["created_at"],
     searchColumns: ["id", "entry_id", "category", "content", "author_name"],
     orderBy: "created_at DESC",
     allowCreate: true,
@@ -625,6 +764,16 @@ const ADMIN_TABLE_SCHEMAS: Record<string, AdminTableSchema> = {
       "created_at",
     ],
     readonlyColumns: ["id"],
+    nullableColumns: [
+      "related_entry_id",
+      "related_card_json",
+      "applicant_user_id",
+      "applicant_name",
+      "duplicate_of_entry_id",
+      "duplicate_catalog_number",
+      "review_note",
+    ],
+    integerColumns: ["is_read", "created_at"],
     jsonColumns: ["related_card_json"],
     searchColumns: ["id", "recipient_user_id", "type", "subject", "sender_name"],
     orderBy: "created_at DESC",
@@ -647,10 +796,34 @@ const ADMIN_TABLE_SCHEMAS: Record<string, AdminTableSchema> = {
       "created_at",
     ],
     readonlyColumns: ["id", "category", "filename", "public_url", "mime_type", "size_bytes"],
+    integerColumns: ["size_bytes", "created_at"],
     searchColumns: ["id", "category", "filename", "uploaded_by"],
     orderBy: "created_at DESC",
     allowCreate: false,
     allowEdit: false,
+    allowDelete: true,
+  },
+  version_updates: {
+    label: "版本更新文章",
+    description: "平台发布的版本更新说明与 Markdown 详细更新日志",
+    primaryKey: ["id"],
+    columns: [
+      "id",
+      "version",
+      "title",
+      "summary",
+      "content_md",
+      "author_id",
+      "author_name",
+      "published_at",
+      "updated_at",
+    ],
+    readonlyColumns: ["id"],
+    integerColumns: ["published_at", "updated_at"],
+    searchColumns: ["id", "version", "title", "summary", "content_md", "author_name"],
+    orderBy: "published_at DESC",
+    allowCreate: true,
+    allowEdit: true,
     allowDelete: true,
   },
   sessions: {
@@ -659,6 +832,7 @@ const ADMIN_TABLE_SCHEMAS: Record<string, AdminTableSchema> = {
     primaryKey: ["token_hash"],
     columns: ["token_hash", "user_id", "created_at", "expires_at"],
     readonlyColumns: ["token_hash", "user_id", "created_at", "expires_at"],
+    integerColumns: ["created_at", "expires_at"],
     searchColumns: ["user_id"],
     orderBy: "created_at DESC",
     allowCreate: false,
@@ -704,7 +878,7 @@ export function registerDatabaseApi(app: Express): void {
     }
     next();
   });
-  app.use("/api/admin/db", (req: Request, res: Response, next: NextFunction) => {
+  app.use("/api/admin", (req: Request, res: Response, next: NextFunction) => {
     if (!isSameOriginMutationAllowed(req)) {
       res.status(403).json({ error: "跨站请求已被拒绝" });
       return;
@@ -713,7 +887,7 @@ export function registerDatabaseApi(app: Express): void {
   });
 
   app.use("/api/db", attachAuth);
-  app.use("/api/admin/db", attachAuth);
+  app.use("/api/admin", attachAuth);
 
   // ---------------- Public Status & First-Run Admin Setup ----------------
   app.get("/api/db/status", (req: AuthRequest, res: Response) => {
@@ -725,6 +899,8 @@ export function registerDatabaseApi(app: Express): void {
       engine: "sqlite",
       adminInitialized: hasAnyAdminAccount() || envAdminPasswordSet,
       envAdminPasswordSet,
+      cosEnabled: isCosConfigured(),
+      cosPublicDomain: getCosPublicBaseUrl(),
       authenticated: Boolean(req.authUser),
       user: req.authUser ?? null,
     });
@@ -744,11 +920,19 @@ export function registerDatabaseApi(app: Express): void {
     }
     const username = String(req.body?.username || "CapyPola").trim();
     const nickname = String(req.body?.nickname || username).trim() || username;
-    const email = String(req.body?.email || "").trim();
+    const email = String(req.body?.email || "").trim().toLowerCase();
     const password = String(req.body?.password || "");
 
     if (!/^[a-zA-Z0-9_.-]{3,24}$/.test(username)) {
       res.status(400).json({ error: "用户名需为 3-24 位字母、数字或下划线" });
+      return;
+    }
+    if (nickname.length < 2 || nickname.length > 24) {
+      res.status(400).json({ error: "显示昵称长度需为 2-24 个字符" });
+      return;
+    }
+    if (email && !validateEmailFormat(email)) {
+      res.status(400).json({ error: "联系邮箱格式不正确，请留空或填写真实有效的邮箱地址" });
       return;
     }
     if (password.length < 6) {
@@ -758,36 +942,70 @@ export function registerDatabaseApi(app: Express): void {
 
     const db = getDb();
     const existing = db
-      .prepare("SELECT id FROM users WHERE username = ?")
+      .prepare("SELECT id FROM users WHERE LOWER(username) = LOWER(?)")
       .get(username) as { id: string } | undefined;
     if (existing) {
       res.status(409).json({ error: "该用户名已存在" });
       return;
     }
+    const existingNick = db
+      .prepare("SELECT id FROM users WHERE LOWER(nickname) = LOWER(?)")
+      .get(nickname) as { id: string } | undefined;
+    if (existingNick) {
+      res.status(409).json({ error: "该昵称已被占用，请更换显示昵称" });
+      return;
+    }
+    if (email) {
+      const existingEmail = db
+        .prepare("SELECT id FROM users WHERE LOWER(email) = LOWER(?)")
+        .get(email) as { id: string } | undefined;
+      if (existingEmail) {
+        res.status(409).json({ error: "该邮箱已被注册，请更换联系邮箱" });
+        return;
+      }
+    }
 
     const now = Date.now();
     const id = `user-admin-${now}`;
-    db.prepare(
-      `INSERT INTO users (id, username, nickname, email, bio, avatar_url, role, title_tier, password_hash, created_at, last_login_at)
-       VALUES (?, ?, ?, ?, ?, ?, 'admin', 'admin', ?, ?, ?)`
-    ).run(
-      id,
-      username,
-      nickname,
-      email,
-      "数据库与社区管理员",
-      "",
-      hashPassword(password),
-      now,
-      now
-    );
-    db.prepare(
-      `INSERT INTO user_preferences (user_id, default_format, default_paper_stock, auto_sync_archive, public_profile, updated_at)
-       VALUES (?, 'lp', 'crisp-white', 1, 1, ?)`
-    ).run(id, now);
-    db.prepare(
-      `INSERT OR REPLACE INTO system_meta (key, value, updated_at) VALUES ('admin_claimed_at', ?, ?)`
-    ).run(String(now), now);
+    try {
+      db.prepare(
+        `INSERT INTO users (id, username, nickname, email, bio, avatar_url, role, title_tier, password_hash, created_at, last_login_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'admin', 'admin', ?, ?, ?)`
+      ).run(
+        id,
+        username,
+        nickname,
+        email,
+        "数据库与社区管理员",
+        "",
+        hashPassword(password),
+        now,
+        now
+      );
+      db.prepare(
+        `INSERT INTO user_preferences (user_id, default_format, default_paper_stock, auto_sync_archive, public_profile, updated_at)
+         VALUES (?, 'lp', 'crisp-white', 1, 1, ?)`
+      ).run(id, now);
+      db.prepare(
+        `INSERT INTO notifications (id, recipient_user_id, type, subject, preview_text, body, sender_name, is_read, created_at)
+         VALUES (?, ?, 'welcome', ?, ?, ?, 'VinylCard 系统中心', 0, ?)`
+      ).run(
+        `mail-welcome-${id}-${now}`,
+        id,
+        `欢迎启用 VinylCard 管理控制台，${nickname}`,
+        `管理员账户与 SQLite 数据库已初始化完成，现可在「用户中心 → 数据库」及「卡片审核」执行管理操作。`,
+        `你好 ${nickname}：\n\n你已成功初始化 VinylCard 服务端 SQLite 数据库管理员账户。\n\n你现在可以：\n1. 在「用户中心 → 数据库」实时查看、检索、编辑、备份与优化所有数据表。\n2. 在「用户中心 → 卡片审核」核验社区投稿及重复唱片编号申请。\n3. 管理「我的制作」「我的上传」与「我的收藏」个人云端档案。`,
+        now
+      );
+      db.prepare(
+        `INSERT OR REPLACE INTO system_meta (key, value, updated_at) VALUES ('admin_claimed_at', ?, ?)`
+      ).run(String(now), now);
+    } catch (err) {
+      res.status(409).json({
+        error: err instanceof Error ? err.message : "初始化管理员失败，请检查账号信息是否冲突",
+      });
+      return;
+    }
 
     const { token } = createSessionForUser(id);
     setSessionCookie(req, res, token);
@@ -1127,7 +1345,7 @@ export function registerDatabaseApi(app: Express): void {
     const nextEmail = emailRaw ?? current.email;
     let nextAvatarUrl = avatarUrl ?? current.avatar_url;
     if (typeof nextAvatarUrl === "string" && nextAvatarUrl.startsWith("data:image/")) {
-      const savedAvatar = persistDataUrlToDisk("avatars", nextAvatarUrl, userId);
+      const savedAvatar = await persistDataUrlMedia("avatars", nextAvatarUrl, userId);
       if (savedAvatar) nextAvatarUrl = savedAvatar.url;
     }
     try {
@@ -1203,8 +1421,8 @@ export function registerDatabaseApi(app: Express): void {
     res.json({ ok: true });
   });
 
-  // ---------------- Media Upload API (Local Disk, Ready for COS Migration) ----------------
-  app.post("/api/db/media/upload", requireAuth, (req: AuthRequest, res: Response) => {
+  // ---------------- Media Upload API (Tencent Cloud COS when configured, local disk fallback) ----------------
+  app.post("/api/db/media/upload", requireAuth, async (req: AuthRequest, res: Response) => {
     const categoryRaw = String(req.body?.category || "");
     if (!UPLOAD_CATEGORIES.includes(categoryRaw as UploadCategory)) {
       res.status(400).json({ error: "无效的上传分类" });
@@ -1250,15 +1468,35 @@ export function registerDatabaseApi(app: Express): void {
 
     const id = `media-${Date.now()}-${crypto.randomBytes(6).toString("hex")}`;
     const filename = `${id}.${ext}`;
-    const destPath = resolveSafeUploadPath(category, filename);
-    if (!destPath) {
-      res.status(400).json({ error: "非法文件路径" });
-      return;
-    }
+    let publicUrl = `/uploads/${category}/${filename}`;
+    let storage: "cos" | "local" = "local";
 
-    fs.mkdirSync(path.dirname(destPath), { recursive: true });
-    fs.writeFileSync(destPath, buffer);
-    const publicUrl = `/uploads/${category}/${filename}`;
+    if (isCosConfigured()) {
+      try {
+        const uploaded = await uploadBufferToCos({
+          category,
+          filename,
+          buffer,
+          mimeType: mime,
+        });
+        publicUrl = uploaded.url;
+        storage = "cos";
+      } catch (err) {
+        console.error("[COS] /api/db/media/upload failed:", err);
+        res.status(502).json({
+          error: "上传图片到腾讯云 COS 失败，请检查 COS 密钥、存储桶与地域配置",
+        });
+        return;
+      }
+    } else {
+      const destPath = resolveSafeUploadPath(category, filename);
+      if (!destPath) {
+        res.status(400).json({ error: "非法文件路径" });
+        return;
+      }
+      fs.mkdirSync(path.dirname(destPath), { recursive: true });
+      fs.writeFileSync(destPath, buffer);
+    }
 
     getDb()
       .prepare(
@@ -1271,6 +1509,7 @@ export function registerDatabaseApi(app: Express): void {
       ok: true,
       id,
       url: publicUrl,
+      storage,
       sizeBytes: buffer.length,
       mimeType: mime,
     });
@@ -1360,7 +1599,7 @@ export function registerDatabaseApi(app: Express): void {
     res.json({ ok: true, entries: rows.map(mapCommunityCardRow) });
   });
 
-  app.post("/api/db/community/cards", requireAuth, (req: AuthRequest, res: Response) => {
+  app.post("/api/db/community/cards", requireAuth, async (req: AuthRequest, res: Response) => {
     const db = getDb();
     const rawCard = req.body?.card;
     if (!rawCard || typeof rawCard !== "object") {
@@ -1368,7 +1607,7 @@ export function registerDatabaseApi(app: Express): void {
       return;
     }
     const sanitizedCard = sanitizeCardForCommunityServer(rawCard as Record<string, unknown>);
-    const { card: cleanCard } = externalizeCardDataUrls(sanitizedCard, req.authUser!.id);
+    const { card: cleanCard } = await externalizeCardDataUrls(sanitizedCard, req.authUser!.id);
     const catalogNumber = String(cleanCard.catalogNumber || "").trim();
     const normCat = catalogNumber.replace(/\s+/g, "").toUpperCase();
     const now = Date.now();
@@ -1382,12 +1621,14 @@ export function registerDatabaseApi(app: Express): void {
       duplicateEntry = db
         .prepare(
           `SELECT id, catalog_number FROM community_cards
-           WHERE UPPER(REPLACE(catalog_number, ' ', '')) = ? LIMIT 1`
+           WHERE UPPER(REPLACE(catalog_number, ' ', '')) = ?
+             AND review_status != 'rejected'
+           LIMIT 1`
         )
         .get(normCat) as { id: string; catalog_number: string } | undefined;
     }
 
-    const reviewStatus = duplicateEntry ? "pending" : "approved";
+    const reviewStatus = "pending";
     const title = String(cleanCard.title || "").trim();
     const artist = String(cleanCard.personnel || "").trim();
     const cardFormat = cleanCard.cardFormat === "cd" ? "cd" : "lp";
@@ -1395,7 +1636,9 @@ export function registerDatabaseApi(app: Express): void {
     const sourceCardId = String(req.body?.sourceCardId || cleanCard.id || "");
     const cleanCardJson = JSON.stringify(cleanCard);
     const albumTitle = title || "未命名专辑";
-    const dupCatalog = duplicateEntry?.catalog_number || catalogNumber || null;
+    const dupCatalog = duplicateEntry
+      ? duplicateEntry.catalog_number || catalogNumber || null
+      : null;
 
     db.prepare(
       `INSERT INTO community_cards
@@ -1421,9 +1664,12 @@ export function registerDatabaseApi(app: Express): void {
 
     // Create notifications in SQLite (strictly displaying nickname)
     const createdNotifications: Array<Record<string, unknown>> = [];
-    if (reviewStatus === "pending") {
-      const userMailId = `mail-user-pending-${now}-${crypto.randomBytes(2).toString("hex")}`;
-      const adminMailId = `mail-admin-review-${now}-${crypto.randomBytes(2).toString("hex")}`;
+    const userMailId = `mail-user-pending-${now}-${crypto.randomBytes(2).toString("hex")}`;
+    const adminMailId = `mail-admin-review-${now}-${crypto.randomBytes(2).toString("hex")}`;
+    const hasDuplicate = Boolean(duplicateEntry);
+    const submitterIsAdmin = req.authUser!.role === "admin";
+
+    if (!submitterIsAdmin) {
       db.prepare(
         `INSERT INTO notifications
          (id, recipient_user_id, type, subject, preview_text, body, sender_name, is_read, related_entry_id, related_card_json, duplicate_of_entry_id, duplicate_catalog_number, created_at)
@@ -1431,62 +1677,78 @@ export function registerDatabaseApi(app: Express): void {
       ).run(
         userMailId,
         req.authUser!.id,
-        `已发送管理员审核提醒：《${albumTitle}》`,
-        `编号 ${dupCatalog || "—"} 与社区现有卡片重合，系统已发送给管理员账户核验。`,
-        `你好 ${authorNickname}：\n\n你提交的《${albumTitle}》（唱片编号：${dupCatalog || "未填写"}）因与卡片社区现有条目存在相同编号，已自动转发至管理员账户进行人工核验。\n\n管理员审核通过或驳回后，系统将第一时间向你发送结果通知。`,
+        hasDuplicate
+          ? `已发送管理员审核提醒（编号重复）：《${albumTitle}》`
+          : `已提交管理员审核：《${albumTitle}》`,
+        hasDuplicate
+          ? `编号 ${dupCatalog || "—"} 与社区现有卡片重合，已发送至管理员账户审核。`
+          : `你上传的《${albumTitle}》已发送至管理员审核，通过后将在卡片社区上线。`,
+        hasDuplicate
+          ? `你好 ${authorNickname}：\n\n你提交的《${albumTitle}》（唱片编号：${dupCatalog || "未填写"}）已发送至管理员账户审核，同时系统检测到该编号与卡片社区现有条目重合。\n\n所有上传卡片均须通过管理员审核后方可在「卡片社区」上线显示，审核结果将第一时间发送至你的通知信箱。`
+          : `你好 ${authorNickname}：\n\n你提交的唱片档案卡片《${albumTitle}》已发送至管理员账户等待审核。\n\n为保障社区内容质量，所有上传卡片均须经管理员审核通过后方可在「卡片社区」显示。审核通过或驳回后，系统将第一时间向你发送结果通知。`,
         id,
         cleanCardJson,
         duplicateEntry?.id ?? null,
         dupCatalog,
         now
       );
-      db.prepare(
-        `INSERT INTO notifications
-         (id, recipient_user_id, type, subject, preview_text, body, sender_name, is_read, related_entry_id, related_card_json, applicant_user_id, applicant_name, duplicate_of_entry_id, duplicate_catalog_number, created_at)
-         VALUES (?, '__admins__', 'admin_review_request', ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)`
-      ).run(
-        adminMailId,
-        `【用户审核邮件】${authorNickname} 投稿《${albumTitle}》`,
-        `唱片编号 ${dupCatalog || "—"} 与社区已有卡片重合，请核验版本差异。`,
-        `管理员你好：\n\n用户 ${authorNickname} 提交了卡片《${albumTitle}》至卡片社区。系统检测到该卡片的唱片编号（${dupCatalog || "—"}）与社区已有作品重合，请核验后决定通过上线或驳回。`,
-        authorNickname,
-        id,
-        cleanCardJson,
-        req.authUser!.id,
-        authorNickname,
-        duplicateEntry?.id ?? null,
-        dupCatalog,
-        now
-      );
+    }
+
+    db.prepare(
+      `INSERT INTO notifications
+       (id, recipient_user_id, type, subject, preview_text, body, sender_name, is_read, related_entry_id, related_card_json, applicant_user_id, applicant_name, duplicate_of_entry_id, duplicate_catalog_number, created_at)
+       VALUES (?, '__admins__', 'admin_review_request', ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      adminMailId,
+      hasDuplicate
+        ? `【用户审核邮件 · 编号重复】${authorNickname} 投稿《${albumTitle}》`
+        : `【用户审核邮件】${authorNickname} 投稿《${albumTitle}》`,
+      hasDuplicate
+        ? `唱片编号 ${dupCatalog || "—"} 与社区已有卡片重合，请核验后决定是否通过上线。`
+        : `用户 ${authorNickname} 上传了新卡片《${albumTitle}》${catalogNumber ? `（编号 ${catalogNumber}）` : ""}，请审核后决定是否上线。`,
+      hasDuplicate
+        ? `管理员你好：\n\n用户 ${authorNickname} 提交了卡片《${albumTitle}》申请上线至卡片社区。系统检测到该卡片的唱片编号（${dupCatalog || "—"}）与社区已有作品重合，请核验后决定「通过并上线」或「驳回」。`
+        : `管理员你好：\n\n用户 ${authorNickname} 提交了卡片《${albumTitle}》${catalogNumber ? `（唱片编号：${catalogNumber}）` : ""}申请发布至卡片社区。\n\n请查看卡片详情并核验内容完整性，审核通过后该卡片才会在「卡片社区」公开显示。`,
+      authorNickname,
+      id,
+      cleanCardJson,
+      req.authUser!.id,
+      authorNickname,
+      duplicateEntry?.id ?? null,
+      dupCatalog,
+      now
+    );
+
+    if (submitterIsAdmin) {
+      const adminMail = db.prepare("SELECT * FROM notifications WHERE id = ?").get(adminMailId) as
+        | Record<string, unknown>
+        | undefined;
+      if (adminMail) createdNotifications.push(mapNotificationRow(adminMail));
+    } else {
       const userMail = db.prepare("SELECT * FROM notifications WHERE id = ?").get(userMailId) as
         | Record<string, unknown>
         | undefined;
       if (userMail) createdNotifications.push(mapNotificationRow(userMail));
-    } else {
-      const okMailId = `mail-user-approved-${now}-${crypto.randomBytes(2).toString("hex")}`;
-      db.prepare(
-        `INSERT INTO notifications
-         (id, recipient_user_id, type, subject, preview_text, body, sender_name, is_read, related_entry_id, related_card_json, created_at)
-         VALUES (?, ?, 'upload_approved', ?, ?, ?, 'VinylCard 审核中心', 0, ?, ?, ?)`
-      ).run(
-        okMailId,
-        req.authUser!.id,
-        `审核通过通知：《${albumTitle}》已在卡片社区上线`,
-        `你上传的《${albumTitle}》已通过核验并上线至卡片社区。`,
-        `你好 ${authorNickname}：\n\n你上传的唱片档案卡片《${albumTitle}》已通过校验并在「卡片社区」正式上线，所有访客与藏家现可浏览、使用模板或收藏该卡片。`,
-        id,
-        cleanCardJson,
-        now
-      );
-      const okMail = db.prepare("SELECT * FROM notifications WHERE id = ?").get(okMailId) as
-        | Record<string, unknown>
-        | undefined;
-      if (okMail) createdNotifications.push(mapNotificationRow(okMail));
     }
 
     const row = db
       .prepare("SELECT * FROM community_cards WHERE id = ?")
       .get(id) as Record<string, unknown>;
+
+    void sendWeComReviewNotification({
+      entryId: id,
+      albumTitle,
+      artist,
+      cardFormat,
+      catalogNumber,
+      authorNickname,
+      hasDuplicate,
+      dupCatalog,
+      submittedAt: now,
+      siteUrl: resolvePublicAppUrl(),
+    }).catch((err) => {
+      console.warn("[WeCom] review notify failed:", err instanceof Error ? err.message : err);
+    });
 
     res.status(201).json({
       ok: true,
@@ -1516,7 +1778,9 @@ export function registerDatabaseApi(app: Express): void {
     const cleanNote =
       note ||
       (decision === "rejected"
-        ? "专辑编号与社区已有卡片重复，请核对版本或编号后重新提交。"
+        ? target.duplicate_catalog_number
+          ? "专辑编号与社区已有卡片重复，请核对版本或编号后重新提交。"
+          : "未通过管理员上线审核，请完善卡片信息或封面后重新提交。"
         : "");
     db.prepare(
       `UPDATE community_cards SET review_status = ?, review_note = ?, reviewed_at = ? WHERE id = ?`
@@ -1721,6 +1985,25 @@ export function registerDatabaseApi(app: Express): void {
           )
           .all(userId) as Array<Record<string, unknown>>);
 
+    const mappedNotifications = notifRows.map(mapNotificationRow);
+    const dedupedNotifications = isAdmin
+      ? (() => {
+          const adminReviewEntryIds = new Set(
+            mappedNotifications
+              .filter((m) => m.type === "admin_review_request" && m.relatedEntryId)
+              .map((m) => String(m.relatedEntryId))
+          );
+          return mappedNotifications.filter(
+            (m) =>
+              !(
+                m.type === "upload_pending_notice" &&
+                m.relatedEntryId &&
+                adminReviewEntryIds.has(String(m.relatedEntryId))
+              )
+          );
+        })()
+      : mappedNotifications;
+
     res.json({
       ok: true,
       personalCards: personalRows.map((r) => safeJsonParse(r.card_json, {})),
@@ -1729,11 +2012,11 @@ export function registerDatabaseApi(app: Express): void {
         favoritedAt: Number(r.created_at),
       })),
       myUploads: uploadRows.map(mapCommunityCardRow),
-      notifications: notifRows.map(mapNotificationRow),
+      notifications: dedupedNotifications,
     });
   });
 
-  app.post("/api/db/library/cards", requireAuth, (req: AuthRequest, res: Response) => {
+  app.post("/api/db/library/cards", requireAuth, async (req: AuthRequest, res: Response) => {
     const db = getDb();
     const userId = req.authUser!.id;
     const rawCard = req.body?.card as Record<string, unknown> | undefined;
@@ -1754,7 +2037,7 @@ export function registerDatabaseApi(app: Express): void {
       res.status(403).json({ error: "无权修改他人的个人卡片" });
       return;
     }
-    const { card: cleanCard } = externalizeCardDataUrls(rawCard, userId);
+    const { card: cleanCard } = await externalizeCardDataUrls(rawCard, userId);
     const now = Number(cleanCard.updatedAt) || Date.now();
     const title = String(cleanCard.title || "").trim();
     const artist = String(cleanCard.personnel || "").trim();
@@ -1778,7 +2061,7 @@ export function registerDatabaseApi(app: Express): void {
     res.json({ ok: true, id: cardId, updatedAt: now });
   });
 
-  app.post("/api/db/library/cards/batch", requireAuth, (req: AuthRequest, res: Response) => {
+  app.post("/api/db/library/cards/batch", requireAuth, async (req: AuthRequest, res: Response) => {
     const db = getDb();
     const userId = req.authUser!.id;
     const cards = Array.isArray(req.body?.cards)
@@ -1806,7 +2089,7 @@ export function registerDatabaseApi(app: Express): void {
       if (!rawCard || typeof rawCard !== "object") continue;
       const cardId = String(rawCard.id || "").trim();
       if (!cardId) continue;
-      const { card: cleanCard } = externalizeCardDataUrls(rawCard, userId);
+      const { card: cleanCard } = await externalizeCardDataUrls(rawCard, userId);
       const now = Number(cleanCard.updatedAt) || Date.now();
       stmt.run(
         cardId,
@@ -1900,6 +2183,8 @@ export function registerDatabaseApi(app: Express): void {
       dbSizeBytes: stats.dbSizeBytes,
       uploadSizeBytes: stats.uploadSizeBytes,
       uploadFileCount: stats.uploadFileCount,
+      cosEnabled: isCosConfigured(),
+      cosPublicDomain: getCosPublicBaseUrl(),
       tables,
     });
   });
@@ -1969,11 +2254,14 @@ export function registerDatabaseApi(app: Express): void {
     const record = payload as Record<string, unknown>;
     const insertCols: string[] = [];
     const insertVals: Array<string | number | null> = [];
+    const nullableSet = new Set(schema.nullableColumns ?? []);
+    const integerSet = new Set(schema.integerColumns ?? []);
+    const now = Date.now();
 
     for (const col of schema.columns) {
       if (col === "id" && !record[col] && schema.primaryKey.includes("id")) {
         insertCols.push(col);
-        insertVals.push(`${tableName}-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`);
+        insertVals.push(`${tableName}-${now}-${crypto.randomBytes(3).toString("hex")}`);
         continue;
       }
       if (!(col in record)) continue;
@@ -1986,13 +2274,33 @@ export function registerDatabaseApi(app: Express): void {
           return;
         }
       }
-      if (val === undefined || val === "") {
-        val = null;
+      const isNullable = nullableSet.has(col);
+      const isInteger = integerSet.has(col);
+      const isEmpty = val === undefined || val === null || (typeof val === "string" && val.trim() === "");
+
+      if (isEmpty) {
+        if (isNullable) {
+          val = null;
+        } else if (isInteger) {
+          val = col === "is_read" ? 0 : col.endsWith("_at") ? now : 0;
+        } else {
+          val = "";
+        }
       } else if (typeof val === "boolean") {
         val = val ? 1 : 0;
+      } else if (isInteger) {
+        const parsed = Number(val);
+        if (!Number.isFinite(parsed)) {
+          res.status(400).json({ error: `字段 ${col} 必须为有效整数` });
+          return;
+        }
+        val = Math.trunc(parsed);
       } else if (typeof val === "object" && val !== null) {
         val = JSON.stringify(val);
+      } else {
+        val = String(val);
       }
+
       insertCols.push(col);
       insertVals.push(val as string | number | null);
     }
@@ -2046,10 +2354,13 @@ export function registerDatabaseApi(app: Express): void {
     const setParams: Array<string | number | null> = [];
     const readonlySet = new Set(schema.readonlyColumns ?? []);
     const pkSet = new Set(schema.primaryKey);
+    const nullableSet = new Set(schema.nullableColumns ?? []);
+    const integerSet = new Set(schema.integerColumns ?? []);
 
     for (const col of schema.columns) {
       if (pkSet.has(col) || readonlySet.has(col) || !(col in patch)) continue;
       let val = patch[col];
+      if (val === undefined) continue;
       if (schema.jsonColumns?.includes(col) && typeof val === "string" && val.trim()) {
         try {
           JSON.parse(val);
@@ -2058,12 +2369,34 @@ export function registerDatabaseApi(app: Express): void {
           return;
         }
       }
-      if (val === undefined) continue;
-      if (typeof val === "boolean") {
+      const isNullable = nullableSet.has(col);
+      const isInteger = integerSet.has(col);
+      const isEmpty = val === null || (typeof val === "string" && val.trim() === "");
+
+      if (isEmpty) {
+        if (isNullable) {
+          val = null;
+        } else if (isInteger) {
+          res.status(400).json({ error: `字段 ${col} 不能为空且必须为整数` });
+          return;
+        } else {
+          val = "";
+        }
+      } else if (typeof val === "boolean") {
         val = val ? 1 : 0;
+      } else if (isInteger) {
+        const parsed = Number(val);
+        if (!Number.isFinite(parsed)) {
+          res.status(400).json({ error: `字段 ${col} 必须为有效整数` });
+          return;
+        }
+        val = Math.trunc(parsed);
       } else if (typeof val === "object" && val !== null) {
         val = JSON.stringify(val);
+      } else {
+        val = String(val);
       }
+
       setClauses.push(`"${col}" = ?`);
       setParams.push((val as string | number | null) ?? null);
     }
@@ -2091,7 +2424,7 @@ export function registerDatabaseApi(app: Express): void {
     }
   });
 
-  app.delete("/api/admin/db/tables/:table", requireAdmin, (req: AuthRequest, res: Response) => {
+  app.delete("/api/admin/db/tables/:table", requireAdmin, async (req: AuthRequest, res: Response) => {
     const tableName = String(req.params.table || "");
     const schema = ADMIN_TABLE_SCHEMAS[tableName];
     if (!schema || !schema.allowDelete) {
@@ -2123,11 +2456,13 @@ export function registerDatabaseApi(app: Express): void {
       return;
     }
 
-    let mediaToRemove: { category: string; filename: string } | undefined;
+    let mediaToRemove: { category: string; filename: string; public_url: string } | undefined;
     if (tableName === "media_files") {
       mediaToRemove = db
-        .prepare("SELECT category, filename FROM media_files WHERE id = ?")
-        .get(String(pkValues.id)) as { category: string; filename: string } | undefined;
+        .prepare("SELECT category, filename, public_url FROM media_files WHERE id = ?")
+        .get(String(pkValues.id)) as
+        | { category: string; filename: string; public_url: string }
+        | undefined;
     }
 
     try {
@@ -2143,6 +2478,9 @@ export function registerDatabaseApi(app: Express): void {
         );
         if (safePath && fs.existsSync(safePath)) {
           fs.unlinkSync(safePath);
+        }
+        if (isCosConfigured() && mediaToRemove.public_url) {
+          await deleteObjectFromCos(mediaToRemove.public_url);
         }
       }
       res.json({ ok: true, changes: Number(result.changes) });
@@ -2166,32 +2504,54 @@ export function registerDatabaseApi(app: Express): void {
     res.json({ ok: true, removed: Number(result.changes) });
   });
 
-  app.post("/api/admin/db/optimize", requireAdmin, (_req: AuthRequest, res: Response) => {
+  app.post("/api/admin/db/optimize", requireAdmin, async (_req: AuthRequest, res: Response) => {
     try {
       const db = getDb();
       const beforeBytes = getDbStats().dbSizeBytes;
       let extractedImages = 0;
+      let migratedToCos = 0;
+      const cosActive = isCosConfigured();
+      const localToCosCache = new Map<string, string>();
 
-      // 1. Externalize legacy Base64 avatars
+      // 1. Externalize legacy Base64 avatars & migrate local /uploads avatars to COS
       const userRows = db
-        .prepare("SELECT id, avatar_url FROM users WHERE avatar_url LIKE 'data:image/%'")
+        .prepare(
+          cosActive
+            ? "SELECT id, avatar_url FROM users WHERE avatar_url LIKE 'data:image/%' OR avatar_url LIKE '/uploads/%'"
+            : "SELECT id, avatar_url FROM users WHERE avatar_url LIKE 'data:image/%'"
+        )
         .all() as Array<{ id: string; avatar_url: string }>;
       for (const u of userRows) {
-        const saved = persistDataUrlToDisk("avatars", u.avatar_url, u.id);
-        if (saved) {
-          db.prepare("UPDATE users SET avatar_url = ? WHERE id = ?").run(saved.url, u.id);
-          if (saved.extracted) extractedImages += 1;
+        if (u.avatar_url.startsWith("data:image/")) {
+          const saved = await persistDataUrlMedia("avatars", u.avatar_url, u.id);
+          if (saved) {
+            db.prepare("UPDATE users SET avatar_url = ? WHERE id = ?").run(saved.url, u.id);
+            if (saved.extracted) extractedImages += 1;
+          }
+        } else if (cosActive && u.avatar_url.startsWith("/uploads/")) {
+          const cosUrl = await migrateLocalUploadUrlToCos(u.avatar_url, u.id, localToCosCache);
+          if (cosUrl) {
+            db.prepare("UPDATE users SET avatar_url = ? WHERE id = ?").run(cosUrl, u.id);
+            migratedToCos += 1;
+          }
         }
       }
 
-      // 2. Externalize legacy Base64 images inside personal_cards
+      // 2. Externalize legacy Base64 & migrate local /uploads images inside personal_cards
       const personalRows = db
-        .prepare("SELECT id, user_id, card_json FROM personal_cards WHERE card_json LIKE '%data:image/%' OR cover_url LIKE 'data:image/%'")
+        .prepare(
+          cosActive
+            ? "SELECT id, user_id, card_json FROM personal_cards WHERE card_json LIKE '%data:image/%' OR cover_url LIKE 'data:image/%' OR card_json LIKE '%/uploads/%' OR cover_url LIKE '/uploads/%'"
+            : "SELECT id, user_id, card_json FROM personal_cards WHERE card_json LIKE '%data:image/%' OR cover_url LIKE 'data:image/%'"
+        )
         .all() as Array<{ id: string; user_id: string; card_json: string }>;
       for (const r of personalRows) {
         const parsed = safeJsonParse(r.card_json, null) as Record<string, unknown> | null;
         if (!parsed) continue;
-        const out = externalizeCardDataUrls(parsed, r.user_id);
+        const out = await externalizeCardDataUrls(parsed, r.user_id, {
+          migrateLocalUploadsToCos: cosActive,
+          localToCosCache,
+        });
         if (out.changed) {
           db.prepare("UPDATE personal_cards SET cover_url = ?, card_json = ? WHERE id = ?").run(
             String(out.card.coverUrl || "").trim(),
@@ -2199,17 +2559,25 @@ export function registerDatabaseApi(app: Express): void {
             r.id
           );
           extractedImages += out.extractedCount;
+          migratedToCos += out.migratedCount;
         }
       }
 
-      // 3. Externalize legacy Base64 images inside community_cards
+      // 3. Externalize legacy Base64 & migrate local /uploads images inside community_cards
       const commRows = db
-        .prepare("SELECT id, author_id, card_json FROM community_cards WHERE card_json LIKE '%data:image/%' OR cover_url LIKE 'data:image/%'")
+        .prepare(
+          cosActive
+            ? "SELECT id, author_id, card_json FROM community_cards WHERE card_json LIKE '%data:image/%' OR cover_url LIKE 'data:image/%' OR card_json LIKE '%/uploads/%' OR cover_url LIKE '/uploads/%'"
+            : "SELECT id, author_id, card_json FROM community_cards WHERE card_json LIKE '%data:image/%' OR cover_url LIKE 'data:image/%'"
+        )
         .all() as Array<{ id: string; author_id: string; card_json: string }>;
       for (const r of commRows) {
         const parsed = safeJsonParse(r.card_json, null) as Record<string, unknown> | null;
         if (!parsed) continue;
-        const out = externalizeCardDataUrls(parsed, r.author_id || "");
+        const out = await externalizeCardDataUrls(parsed, r.author_id || "", {
+          migrateLocalUploadsToCos: cosActive,
+          localToCosCache,
+        });
         if (out.changed) {
           db.prepare("UPDATE community_cards SET cover_url = ?, card_json = ? WHERE id = ?").run(
             String(out.card.coverUrl || "").trim(),
@@ -2217,27 +2585,52 @@ export function registerDatabaseApi(app: Express): void {
             r.id
           );
           extractedImages += out.extractedCount;
+          migratedToCos += out.migratedCount;
         }
       }
 
-      // 4. Externalize legacy Base64 images inside notifications.related_card_json
+      // 4. Externalize legacy Base64 & migrate local /uploads images inside notifications.related_card_json
       const notifRows = db
-        .prepare("SELECT id, recipient_user_id, related_card_json FROM notifications WHERE related_card_json LIKE '%data:image/%'")
+        .prepare(
+          cosActive
+            ? "SELECT id, recipient_user_id, related_card_json FROM notifications WHERE related_card_json LIKE '%data:image/%' OR related_card_json LIKE '%/uploads/%'"
+            : "SELECT id, recipient_user_id, related_card_json FROM notifications WHERE related_card_json LIKE '%data:image/%'"
+        )
         .all() as Array<{ id: string; recipient_user_id: string; related_card_json: string }>;
       for (const r of notifRows) {
         const parsed = safeJsonParse(r.related_card_json, null) as Record<string, unknown> | null;
         if (!parsed) continue;
-        const out = externalizeCardDataUrls(parsed, r.recipient_user_id || "");
+        const out = await externalizeCardDataUrls(parsed, r.recipient_user_id || "", {
+          migrateLocalUploadsToCos: cosActive,
+          localToCosCache,
+        });
         if (out.changed) {
           db.prepare("UPDATE notifications SET related_card_json = ? WHERE id = ?").run(
             JSON.stringify(out.card),
             r.id
           );
           extractedImages += out.extractedCount;
+          migratedToCos += out.migratedCount;
         }
       }
 
-      // 5. Reclaim WAL & freed SQLite pages
+      // 5. Clean up local files that were successfully migrated to COS
+      if (cosActive && localToCosCache.size > 0) {
+        for (const localUrl of localToCosCache.keys()) {
+          const m = localUrl.match(/^\/uploads\/(covers|more-albums|avatars)\/([a-zA-Z0-9._-]+)$/);
+          if (!m) continue;
+          const localPath = resolveSafeUploadPath(m[1], m[2]);
+          if (localPath && fs.existsSync(localPath)) {
+            try {
+              fs.unlinkSync(localPath);
+            } catch {
+              // ignore unlink error
+            }
+          }
+        }
+      }
+
+      // 6. Reclaim WAL & freed SQLite pages
       db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
       db.exec("VACUUM;");
       db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
@@ -2248,6 +2641,7 @@ export function registerDatabaseApi(app: Express): void {
         beforeBytes,
         afterBytes,
         extractedImages,
+        migratedToCos,
       });
     } catch (err) {
       res.status(500).json({
@@ -2271,6 +2665,173 @@ export function registerDatabaseApi(app: Express): void {
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : "生成数据库备份失败",
+      });
+    }
+  });
+
+  // ---------------- Version Updates & Markdown Release Notes API ----------------
+  const mapReleaseRow = (r: Record<string, unknown>) => ({
+    id: String(r.id || ""),
+    version: String(r.version || ""),
+    title: String(r.title || ""),
+    summary: String(r.summary || ""),
+    contentMd: String(r.content_md || ""),
+    authorId: String(r.author_id || ""),
+    authorName: String(r.author_name || "管理员"),
+    publishedAt: Number(r.published_at || 0),
+    updatedAt: Number(r.updated_at || 0),
+  });
+
+  app.get("/api/db/releases/latest", (_req: Request, res: Response) => {
+    const db = getDb();
+    const row = db
+      .prepare("SELECT * FROM version_updates ORDER BY published_at DESC, updated_at DESC LIMIT 1")
+      .get() as Record<string, unknown> | undefined;
+    res.json({
+      ok: true,
+      release: row ? mapReleaseRow(row) : null,
+    });
+  });
+
+  app.get("/api/db/releases", (_req: Request, res: Response) => {
+    const db = getDb();
+    const rows = db
+      .prepare("SELECT * FROM version_updates ORDER BY published_at DESC, updated_at DESC LIMIT 50")
+      .all() as Array<Record<string, unknown>>;
+    res.json({
+      ok: true,
+      releases: rows.map(mapReleaseRow),
+    });
+  });
+
+  app.post("/api/admin/releases", requireAdmin, (req: AuthRequest, res: Response) => {
+    const version = String(req.body?.version || "").trim().slice(0, 40);
+    const title = String(req.body?.title || "").trim().slice(0, 120);
+    const summaryRaw = String(req.body?.summary || "").trim().slice(0, 400);
+    const contentMd = String(req.body?.contentMd || "").trim().slice(0, 40000);
+
+    if (!version) {
+      res.status(400).json({ error: "请填写版本号（例如 v2.4.1）" });
+      return;
+    }
+    if (!title) {
+      res.status(400).json({ error: "请填写更新标题" });
+      return;
+    }
+    if (!contentMd) {
+      res.status(400).json({ error: "请填写 Markdown 更新详情正文" });
+      return;
+    }
+
+    const summary =
+      summaryRaw ||
+      contentMd
+        .replace(/[#>*`[\]()\-_]/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 120);
+
+    const now = Date.now();
+    const id = `rel-${now}-${crypto.randomBytes(3).toString("hex")}`;
+    const authorName = (req.authUser!.nickname || req.authUser!.username || "管理员").trim();
+    const db = getDb();
+    db.prepare(
+      `INSERT INTO version_updates
+       (id, version, title, summary, content_md, author_id, author_name, published_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(id, version, title, summary, contentMd, req.authUser!.id, authorName, now, now);
+
+    const created = db
+      .prepare("SELECT * FROM version_updates WHERE id = ?")
+      .get(id) as Record<string, unknown>;
+    res.status(201).json({ ok: true, release: mapReleaseRow(created) });
+  });
+
+  app.patch("/api/admin/releases/:id", requireAdmin, (req: AuthRequest, res: Response) => {
+    const id = String(req.params.id || "").trim();
+    if (!id) {
+      res.status(400).json({ error: "缺少更新记录 ID" });
+      return;
+    }
+    const db = getDb();
+    const existing = db
+      .prepare("SELECT * FROM version_updates WHERE id = ?")
+      .get(id) as Record<string, unknown> | undefined;
+    if (!existing) {
+      res.status(404).json({ error: "未找到对应的版本更新文章" });
+      return;
+    }
+
+    const version = String(req.body?.version ?? existing.version ?? "").trim().slice(0, 40);
+    const title = String(req.body?.title ?? existing.title ?? "").trim().slice(0, 120);
+    const summaryRaw = String(req.body?.summary ?? existing.summary ?? "").trim().slice(0, 400);
+    const contentMd = String(req.body?.contentMd ?? existing.content_md ?? "").trim().slice(0, 40000);
+
+    if (!version || !title || !contentMd) {
+      res.status(400).json({ error: "版本号、更新标题与 Markdown 正文不能为空" });
+      return;
+    }
+    const summary =
+      summaryRaw ||
+      contentMd
+        .replace(/[#>*`[\]()\-_]/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 120);
+
+    const now = Date.now();
+    db.prepare(
+      `UPDATE version_updates
+       SET version = ?, title = ?, summary = ?, content_md = ?, updated_at = ?
+       WHERE id = ?`
+    ).run(version, title, summary, contentMd, now, id);
+
+    const updated = db
+      .prepare("SELECT * FROM version_updates WHERE id = ?")
+      .get(id) as Record<string, unknown>;
+    res.json({ ok: true, release: mapReleaseRow(updated) });
+  });
+
+  app.delete("/api/admin/releases/:id", requireAdmin, (req: AuthRequest, res: Response) => {
+    const id = String(req.params.id || "").trim();
+    if (!id) {
+      res.status(400).json({ error: "缺少更新记录 ID" });
+      return;
+    }
+    const db = getDb();
+    const result = db.prepare("DELETE FROM version_updates WHERE id = ?").run(id);
+    if (Number(result.changes) === 0) {
+      res.status(404).json({ error: "未找到对应的版本更新文章" });
+      return;
+    }
+    res.json({ ok: true, id });
+  });
+
+  app.get("/api/admin/wecom/status", requireAdmin, (_req: AuthRequest, res: Response) => {
+    res.json({ ok: true, status: getWeComSafeStatus() });
+  });
+
+  app.post("/api/admin/wecom/test", requireAdmin, async (req: AuthRequest, res: Response) => {
+    const status = getWeComSafeStatus();
+    if (!status.configured) {
+      res.status(400).json({
+        error: `服务端尚未配置企业微信环境变量（缺少：${status.missingFields.join("、")}）`,
+      });
+      return;
+    }
+    const adminName = (req.authUser!.nickname || req.authUser!.username || "管理员").trim();
+    try {
+      await sendWeComTestNotification({
+        adminName,
+        siteUrl: resolvePublicAppUrl(),
+      });
+      res.json({
+        ok: true,
+        message: "测试通知已推送至企业微信，请查看微信或企业微信通知提醒",
+      });
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : "企业微信通知推送失败",
       });
     }
   });

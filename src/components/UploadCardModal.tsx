@@ -181,8 +181,8 @@ export const UploadCardModal: React.FC<UploadCardModalProps> = ({
                   </h2>
                   <p className="mt-0.5 truncate text-[11px] text-[#6E6E73] dark:text-[#98989D]">
                     {duplicateMatches
-                      ? "该卡片的专辑编号与社区已有唱片重合，继续上传将进入管理员审核"
-                      : `署名：${authorNickname} · 不同步购买信息、成色与更多专辑图片`}
+                      ? "该卡片的专辑编号与社区已有唱片重合，继续提交将发送至管理员审核"
+                      : `署名：${authorNickname} · 提交后需管理员审核通过方可上线 · 不同步购买信息`}
                   </p>
                 </div>
                 <button
@@ -348,7 +348,7 @@ export const UploadCardModal: React.FC<UploadCardModalProps> = ({
                           c.originalYear,
                           c.catalogNumber,
                           alreadyUploaded ? "已上传过" : "",
-                          hasCatalogDup ? "社区已有相同编号(需审核)" : "",
+                          hasCatalogDup ? "社区已有相同编号" : "",
                         ].filter(Boolean);
 
                         return (
@@ -412,8 +412,8 @@ export const UploadCardModal: React.FC<UploadCardModalProps> = ({
                     </span>
                   ) : selectedCard ? (
                     <span className="block truncate">
-                      即将以「{authorNickname}」署名上传《
-                      {selectedCard.title || "未命名专辑"}》
+                      即将以「{authorNickname}」署名提交《
+                      {selectedCard.title || "未命名专辑"}》至管理员审核
                     </span>
                   ) : (
                     <span>请选择一张「我的制作」卡片</span>
@@ -456,7 +456,7 @@ export const UploadCardModal: React.FC<UploadCardModalProps> = ({
                       className="am-glass-btn-contrast inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold whitespace-nowrap disabled:opacity-40"
                     >
                       <Upload className="h-3.5 w-3.5" />
-                      <span>确认上传</span>
+                      <span>提交审核</span>
                     </button>
                   </div>
                 )}

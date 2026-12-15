@@ -167,7 +167,50 @@ function runMigrations(db: DatabaseSync): void {
       created_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_media_files_category ON media_files(category, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS version_updates (
+      id TEXT PRIMARY KEY,
+      version TEXT NOT NULL,
+      title TEXT NOT NULL DEFAULT '',
+      summary TEXT NOT NULL DEFAULT '',
+      content_md TEXT NOT NULL DEFAULT '',
+      author_id TEXT NOT NULL DEFAULT '',
+      author_name TEXT NOT NULL DEFAULT '',
+      published_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_version_updates_published ON version_updates(published_at DESC);
   `);
+
+  const releaseCountRow = db
+    .prepare("SELECT COUNT(*) AS count FROM version_updates")
+    .get() as { count: number } | undefined;
+  if (Number(releaseCountRow?.count ?? 0) === 0) {
+    const seededAt = Date.now();
+    db.prepare(
+      `INSERT INTO version_updates
+       (id, version, title, summary, content_md, author_id, author_name, published_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      "rel-v2-4-0",
+      "v2.4.0",
+      "排版对齐升级、版本更新系统与双端渲染一致性优化",
+      "支持默认两端对齐与流体切换动效、版本更新说明 Markdown 专栏及后台发布、优化移动端缩放与导出 1:1 一致性。",
+      [
+        "### 核心功能更新",
+        "- **文字排版与对齐升级**：除「曲目列表」与「更多专辑」保持左对齐、「顶脊」保持居中外，其余文字模块默认采用两端对齐，并配备丝滑粘性流体切换动效。",
+        "- **预览与导出 1:1 一致**：统一桌面端与移动端预览排版测量及无损导出路径，避免行尾标点孤立占行，导出成品与预览所见即所得。",
+        "- **版本更新公告系统**：支持管理员在后台使用 Markdown 撰写与发布版本更新日志，成员可随时点击「版本更新说明」查看详细更新内容。",
+        "- **邮件与社区体验优化**：优化管理员审核邮件未读去重逻辑，并修复移动端放大视图控制栏收起状态显示问题。",
+        "",
+        "> 提示：管理员可在个人中心「版本更新」页签发布新版本文章，更新前所有成员均可随时查阅最新公告。",
+      ].join("\n"),
+      "system",
+      "CapyPola",
+      seededAt,
+      seededAt
+    );
+  }
 
   const safeIndexes = [
     `CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_lower_unique ON users(LOWER(username))`,
@@ -290,6 +333,7 @@ export function getDbStats(): {
     "community_supplements",
     "notifications",
     "media_files",
+    "version_updates",
   ];
   const tables: Record<string, number> = {};
   for (const name of tableNames) {

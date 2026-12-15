@@ -252,30 +252,40 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
       return;
     }
     let active = true;
-    const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.onload = () => {
-      if (!active) return;
-      const canvas = pickerCanvasRef.current;
-      if (!canvas) return;
-      const size = 240;
-      canvas.width = size;
-      canvas.height = size;
-      const ctx = canvas.getContext("2d", { willReadFrequently: true });
-      if (!ctx) return;
-      const iw = img.naturalWidth || img.width;
-      const ih = img.naturalHeight || img.height;
-      const minSide = Math.min(iw, ih);
-      const sx = (iw - minSide) / 2;
-      const sy = (ih - minSide) / 2;
-      ctx.clearRect(0, 0, size, size);
-      ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
-      setCoverReadyForPick(true);
+    let triedProxy = false;
+    const loadForPicker = (targetUrl: string) => {
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.onload = () => {
+        if (!active) return;
+        const canvas = pickerCanvasRef.current;
+        if (!canvas) return;
+        const size = 240;
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext("2d", { willReadFrequently: true });
+        if (!ctx) return;
+        const iw = img.naturalWidth || img.width;
+        const ih = img.naturalHeight || img.height;
+        const minSide = Math.min(iw, ih);
+        const sx = (iw - minSide) / 2;
+        const sy = (ih - minSide) / 2;
+        ctx.clearRect(0, 0, size, size);
+        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+        setCoverReadyForPick(true);
+      };
+      img.onerror = () => {
+        if (!active) return;
+        if (!triedProxy && /^https?:\/\//i.test(targetUrl)) {
+          triedProxy = true;
+          loadForPicker(`/api/image-proxy?url=${encodeURIComponent(targetUrl)}`);
+          return;
+        }
+        setCoverReadyForPick(false);
+      };
+      img.src = targetUrl;
     };
-    img.onerror = () => {
-      if (active) setCoverReadyForPick(false);
-    };
-    img.src = displayCoverUrl;
+    loadForPicker(displayCoverUrl);
     return () => {
       active = false;
     };

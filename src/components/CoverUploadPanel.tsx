@@ -23,10 +23,56 @@ export const CoverUploadPanel: React.FC<CoverUploadPanelProps> = ({
   const [urlInput, setUrlInput] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [processing, setProcessing] = useState(false);
+  const [resolvingUrl, setResolvingUrl] = useState(false);
   const [notice, setNotice] = useState<{
     tone: "warning" | "info";
     text: string;
   } | null>(null);
+
+  const isKnownStreamingHost = (rawUrl: string): boolean => {
+    try {
+      const host = new URL(rawUrl).hostname.toLowerCase();
+      return [
+        "music.apple.com",
+        "itunes.apple.com",
+        "apple.co",
+        "open.spotify.com",
+        "spotify.link",
+        "spoti.fi",
+        "deezer.com",
+        "deezer.page.link",
+        "musicbrainz.org",
+        "discogs.com",
+        "bandcamp.com",
+        "tidal.com",
+        "qobuz.com",
+        "soundcloud.com",
+        "music.163.com",
+        "y.qq.com",
+      ].some((domain) => host.includes(domain));
+    } catch {
+      return false;
+    }
+  };
+
+  const testBrowserImageLoad = (url: string): Promise<boolean> =>
+    new Promise((resolve) => {
+      const img = new Image();
+      img.referrerPolicy = "no-referrer";
+      const timer = window.setTimeout(() => {
+        img.src = "";
+        resolve(false);
+      }, 8000);
+      img.onload = () => {
+        window.clearTimeout(timer);
+        resolve(true);
+      };
+      img.onerror = () => {
+        window.clearTimeout(timer);
+        resolve(false);
+      };
+      img.src = url;
+    });
 
   const handleFile = async (file: File) => {
     setError(null);
@@ -51,7 +97,9 @@ export const CoverUploadPanel: React.FC<CoverUploadPanelProps> = ({
       } else {
         setNotice({
           tone: "info",
-          text: `原图 ${formatBytes(processed.originalBytes)}（未超过 1.5 MB），已无损保留原图${uploadedUrl ? "并存入服务器" : ""}。`,
+          text: `原图 ${formatBytes(processed.originalBytes)}（未超过 1.5 MB），已无损保留原图${
+            uploadedUrl ? (/^https?:\/\//i.test(uploadedUrl) ? "并上传至云端存储" : "并存入服务器") : ""
+          }。`,
         });
       }
     } catch (err) {
@@ -73,20 +121,97 @@ export const CoverUploadPanel: React.FC<CoverUploadPanelProps> = ({
     if (file) void handleFile(file);
   };
 
-  const handleApplyUrl = (e: React.FormEvent) => {
+  const handleApplyUrl = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = urlInput.trim();
-    if (!trimmed) return;
-    if (!/^https?:\/\//i.test(trimmed)) {
-      setError("请输入以 http:// 或 https:// 开头的完整图片链接");
+    if (!trimmed || resolvingUrl || processing) return;
+
+    if (trimmed.startsWith("data:image/") || trimmed.startsWith("/uploads/")) {
+      setError(null);
+      setNotice({
+        tone: "info",
+        text: "已应用封面图片。",
+      });
+      onSelectCover(trimmed);
       return;
     }
+
+    const extracted = trimmed.match(/https?:\/\/[^\s"'<>]+/i)?.[0] ?? trimmed;
+    if (!/^https?:\/\//i.test(extracted)) {
+      setError("请输入以 http:// 或 https:// 开头的图片直链或流媒体专辑链接");
+      return;
+    }
+
+    if (/\.(png|jpe?g|webp|avif|gif|bmp)(\?.*)?$/i.test(extracted)) {
+      setError(null);
+      setNotice({
+        tone: "info",
+        text: "已直接保存网络图片直链，不占用服务器图片存储空间。",
+      });
+      onSelectCover(extracted);
+      return;
+    }
+
     setError(null);
-    setNotice({
-      tone: "info",
-      text: "已直接保存网络图片直链，不占用服务器图片存储空间。",
-    });
-    onSelectCover(trimmed);
+    setNotice(null);
+    setResolvingUrl(true);
+    try {
+      const resp = await fetch("/api/resolve-url", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: extracted }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as {
+        source?: string;
+        title?: string;
+        coverUrl?: string;
+        error?: string;
+      };
+
+      if (resp.ok && data.coverUrl) {
+        onSelectCover(data.coverUrl);
+        setNotice({
+          tone: "info",
+          text:
+            data.source === "image"
+              ? "已直接保存网络图片直链，不占用服务器图片存储空间。"
+              : `已从《${data.title || "流媒体专辑"}》提取并应用封面，不占用服务器图片存储空间。`,
+        });
+        return;
+      }
+
+      if (!isKnownStreamingHost(extracted)) {
+        const directOk = await testBrowserImageLoad(extracted);
+        if (directOk) {
+          onSelectCover(extracted);
+          setNotice({
+            tone: "info",
+            text: "已直接保存网络图片直链，不占用服务器图片存储空间。",
+          });
+          return;
+        }
+      }
+
+      setError(
+        data.error ||
+          "未能从该链接获取到专辑封面，请确认链接有效或改用网络图片直链"
+      );
+    } catch {
+      if (!isKnownStreamingHost(extracted)) {
+        const directOk = await testBrowserImageLoad(extracted);
+        if (directOk) {
+          onSelectCover(extracted);
+          setNotice({
+            tone: "info",
+            text: "已直接保存网络图片直链，不占用服务器图片存储空间。",
+          });
+          return;
+        }
+      }
+      setError("链接解析请求失败，请检查网络或链接有效性");
+    } finally {
+      setResolvingUrl(false);
+    }
   };
 
   return (
@@ -170,7 +295,7 @@ export const CoverUploadPanel: React.FC<CoverUploadPanelProps> = ({
         </div>
       </div>
 
-      {/* Paste Direct Image URL */}
+      {/* Paste Direct Image URL or Streaming Album Link */}
       <div>
         <div className={`flex items-baseline justify-between gap-2 ${compact ? "mb-1.5" : "mb-2"}`}>
           <span
@@ -180,10 +305,10 @@ export const CoverUploadPanel: React.FC<CoverUploadPanelProps> = ({
                 : "text-sm font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]"
             }
           >
-            指定网络图片直链
+            网络图片直链 / 流媒体专辑链接
           </span>
           <span className={compact ? "text-[11px] text-[#6E6E73] dark:text-[#98989D]" : "text-xs text-[#6E6E73] dark:text-[#98989D]"}>
-            服务端代理跨域，确保无损导出
+            自动提取平台封面或代理直链
           </span>
         </div>
         <form onSubmit={handleApplyUrl} className="am-glass-input-group w-full">
@@ -194,10 +319,10 @@ export const CoverUploadPanel: React.FC<CoverUploadPanelProps> = ({
               }`}
             />
             <input
-              type="url"
+              type="text"
               value={urlInput}
               onChange={(e) => setUrlInput(e.target.value)}
-              placeholder="https://example.com/album-cover.jpg"
+              placeholder="粘贴图片直链或 Apple Music / Spotify 等专辑链接"
               className={`h-full w-full min-w-0 border-0 bg-transparent text-[#1D1D1F] outline-none placeholder:text-[#86868B] dark:text-[#F5F5F7] dark:placeholder:text-[#636366] ${
                 compact ? "pr-3 pl-8 text-xs" : "pr-3.5 pl-9 text-xs"
               }`}
@@ -205,10 +330,11 @@ export const CoverUploadPanel: React.FC<CoverUploadPanelProps> = ({
           </div>
           <button
             type="submit"
-            disabled={!urlInput.trim()}
-            className="am-glass-input-group-btn shrink-0 px-3.5 text-xs font-semibold disabled:opacity-45 whitespace-nowrap"
+            disabled={!urlInput.trim() || resolvingUrl || processing}
+            className="am-glass-input-group-btn shrink-0 gap-1.5 px-3.5 text-xs font-semibold disabled:opacity-45 whitespace-nowrap"
           >
-            应用图片
+            {resolvingUrl && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+            <span>{resolvingUrl ? "解析中..." : "应用封面"}</span>
           </button>
         </form>
       </div>

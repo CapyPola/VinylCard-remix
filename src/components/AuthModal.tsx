@@ -7,13 +7,16 @@ import {
   EyeOff,
   Loader2,
   LogIn,
+  ShieldCheck,
   UserPlus,
   X,
 } from "lucide-react";
 import type { UserProfile } from "../types/user";
 import {
   checkAccountAvailability,
+  claimFirstAdmin,
   DbApiError,
+  fetchDbStatus,
   loginDbAccount,
   registerDbAccount,
 } from "../utils/dbApiClient";
@@ -26,7 +29,7 @@ import {
 import { FluidSegmentedControl } from "./FluidSegmentedControl";
 import { UserAvatarSquare } from "./UserAvatarSquare";
 
-type AuthMode = "login" | "register";
+type AuthMode = "login" | "register" | "claim-admin";
 type FieldCheckState =
   | { status: "idle" }
   | { status: "checking" }
@@ -49,6 +52,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   onSuccess,
 }) => {
   const [authMode, setAuthMode] = useState<AuthMode>("login");
+  const [needsAdminInit, setNeedsAdminInit] = useState(false);
   const [loginId, setLoginId] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
   const [showLoginPw, setShowLoginPw] = useState(false);
@@ -59,6 +63,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [regPassword, setRegPassword] = useState("");
   const [regConfirmPassword, setRegConfirmPassword] = useState("");
   const [showRegPw, setShowRegPw] = useState(false);
+
+  const [adminUsername, setAdminUsername] = useState("CapyPola");
+  const [adminNickname, setAdminNickname] = useState("CapyPola");
+  const [adminEmail, setAdminEmail] = useState("");
+  const [adminPassword, setAdminPassword] = useState("");
+  const [adminConfirmPassword, setAdminConfirmPassword] = useState("");
+  const [showAdminPw, setShowAdminPw] = useState(false);
+
   const [authError, setAuthError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -68,15 +80,33 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   useEffect(() => {
     if (!open) return;
+    let active = true;
     setAuthError(null);
     setUsernameCheck({ status: "idle" });
     setNicknameCheck({ status: "idle" });
     setEmailCheck({ status: "idle" });
+
+    fetchDbStatus()
+      .then((status) => {
+        if (!active) return;
+        const canClaim = !status.adminInitialized && !status.envAdminPasswordSet;
+        setNeedsAdminInit(canClaim);
+        if (!canClaim) {
+          setAuthMode((prev) => (prev === "claim-admin" ? "login" : prev));
+        }
+      })
+      .catch(() => {
+        // Ignore transient check failure
+      });
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    return () => {
+      active = false;
+      window.removeEventListener("keydown", onKeyDown);
+    };
   }, [open, onClose]);
 
   if (typeof document === "undefined") return null;
@@ -248,6 +278,61 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
   };
 
+  const handleClaimAdminSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError(null);
+
+    const cleanUsername = adminUsername.trim();
+    const cleanNickname = adminNickname.trim() || cleanUsername;
+    const cleanEmail = adminEmail.trim().toLowerCase();
+
+    if (!/^[a-zA-Z0-9_.-]{3,24}$/.test(cleanUsername)) {
+      setAuthError("管理员用户名需为 3-24 位字母、数字、下划线、点或连字符");
+      return;
+    }
+    if (cleanNickname.length < 2 || cleanNickname.length > 24) {
+      setAuthError("显示昵称长度需为 2-24 个字符");
+      return;
+    }
+    if (cleanEmail) {
+      const eErr = validateEmailFormat(cleanEmail);
+      if (eErr) {
+        setAuthError(eErr);
+        return;
+      }
+    }
+    if (adminPassword.length < 6) {
+      setAuthError("管理员密码长度至少需要 6 位");
+      return;
+    }
+    if (adminPassword !== adminConfirmPassword) {
+      setAuthError("两次输入的密码不一致");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const result = await claimFirstAdmin({
+        username: cleanUsername,
+        nickname: cleanNickname,
+        email: cleanEmail,
+        password: adminPassword,
+      });
+      setAdminPassword("");
+      setAdminConfirmPassword("");
+      setNeedsAdminInit(false);
+      onSuccess(
+        result.user,
+        `已初始化数据库管理员「${result.user.nickname || result.user.username}」并自动登录`,
+        true
+      );
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : "初始化管理员失败，请稍后重试");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const renderCheckHint = (state: FieldCheckState, defaultHint: string) => {
     if (state.status === "checking") {
       return (
@@ -318,7 +403,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       style={{ fontFamily: "var(--font-display)" }}
                       className="truncate text-base font-bold text-[#1D1D1F] dark:text-[#F5F5F7]"
                     >
-                      {authMode === "login" ? "登录 VinylCard 账号" : "注册新账号"}
+                      {authMode === "login"
+                        ? "登录 VinylCard 账号"
+                        : authMode === "register"
+                          ? "注册新账号"
+                          : "首次初始化管理员"}
                     </h2>
                   </div>
                 </div>
@@ -335,7 +424,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               {/* Body */}
               <div className="no-scrollbar flex-1 space-y-4 overflow-y-auto px-6 py-5">
                 <FluidSegmentedControl<AuthMode>
-                  ariaLabel="切换登录或注册"
+                  ariaLabel="切换登录、注册或初始化管理员"
                   size="md"
                   shape="rounded"
                   layout="equal"
@@ -344,10 +433,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     setAuthMode(m);
                     setAuthError(null);
                   }}
-                  options={[
-                    { value: "login", label: "登录" },
-                    { value: "register", label: "注册账号" },
-                  ]}
+                  options={
+                    needsAdminInit
+                      ? [
+                          { value: "login", label: "登录" },
+                          { value: "register", label: "注册账号" },
+                          { value: "claim-admin", label: "初始化管理员" },
+                        ]
+                      : [
+                          { value: "login", label: "登录" },
+                          { value: "register", label: "注册账号" },
+                        ]
+                  }
                 />
 
                 {authError && (
@@ -361,6 +458,21 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
                 {authMode === "login" ? (
                   <form onSubmit={handleLoginSubmit} className="space-y-4">
+                    {needsAdminInit && (
+                      <div className="flex items-center justify-between gap-2 rounded-xl border border-black/[0.08] bg-black/[0.03] px-3 py-2 text-[11px] text-[#3A3A3C] dark:border-white/[0.1] dark:bg-white/[0.05] dark:text-[#D1D1D6]">
+                        <span>当前数据库尚未设置管理员账户</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAuthMode("claim-admin");
+                            setAuthError(null);
+                          }}
+                          className="shrink-0 font-semibold text-[#007AFF] hover:underline dark:text-[#0A84FF]"
+                        >
+                          立即初始化
+                        </button>
+                      </div>
+                    )}
                     <div>
                       <label
                         htmlFor="modal-login-id"
@@ -427,7 +539,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       </button>
                     </div>
                   </form>
-                ) : (
+                ) : authMode === "register" ? (
                   <form onSubmit={handleRegisterSubmit} className="space-y-3.5" noValidate>
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <div>
@@ -597,6 +709,143 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                           <UserPlus className="h-3.5 w-3.5" />
                         )}
                         <span>{submitting ? "正在校验并创建账号…" : "创建并登录账号"}</span>
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <form onSubmit={handleClaimAdminSubmit} className="space-y-3.5" noValidate>
+                    <div className="rounded-xl border border-black/[0.06] bg-black/[0.025] px-3.5 py-2.5 text-[11px] leading-relaxed text-[#6E6E73] dark:border-white/[0.08] dark:bg-white/[0.04] dark:text-[#98989D]">
+                      当前 SQLite 数据库尚未初始化管理员。设置完成后，此一次性初始化入口将自动锁定，并可直接进入「用户中心 → 数据库」与「卡片审核」。
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div>
+                        <label
+                          htmlFor="modal-admin-username"
+                          className="mb-1.5 block text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]"
+                        >
+                          管理员用户名 *
+                        </label>
+                        <input
+                          id="modal-admin-username"
+                          type="text"
+                          required
+                          autoFocus
+                          maxLength={24}
+                          autoComplete="username"
+                          value={adminUsername}
+                          onChange={(e) => setAdminUsername(e.target.value)}
+                          placeholder="3-24 位字母、数字或下划线"
+                          className="am-glass-input w-full rounded-xl px-3.5 py-2.5 text-sm placeholder:text-[#86868B] dark:placeholder:text-[#636366]"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="modal-admin-nickname"
+                          className="mb-1.5 block text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]"
+                        >
+                          显示昵称 *
+                        </label>
+                        <input
+                          id="modal-admin-nickname"
+                          type="text"
+                          required
+                          maxLength={24}
+                          value={adminNickname}
+                          onChange={(e) => setAdminNickname(e.target.value)}
+                          placeholder="例如：CapyPola"
+                          className="am-glass-input w-full rounded-xl px-3.5 py-2.5 text-sm placeholder:text-[#86868B] dark:placeholder:text-[#636366]"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="modal-admin-email"
+                        className="mb-1.5 block text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]"
+                      >
+                        联系邮箱（可选）
+                      </label>
+                      <input
+                        id="modal-admin-email"
+                        type="email"
+                        autoComplete="email"
+                        value={adminEmail}
+                        onChange={(e) => setAdminEmail(e.target.value)}
+                        placeholder="admin@example.com（可留空）"
+                        className="am-glass-input w-full rounded-xl px-3.5 py-2.5 text-sm placeholder:text-[#86868B] dark:placeholder:text-[#636366]"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div>
+                        <label
+                          htmlFor="modal-admin-pw"
+                          className="mb-1.5 block text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]"
+                        >
+                          管理员密码 *
+                        </label>
+                        <div className="relative">
+                          <input
+                            id="modal-admin-pw"
+                            type={showAdminPw ? "text" : "password"}
+                            required
+                            minLength={6}
+                            autoComplete="new-password"
+                            value={adminPassword}
+                            onChange={(e) => setAdminPassword(e.target.value)}
+                            placeholder="至少 6 位密码"
+                            className="am-glass-input w-full rounded-xl py-2.5 pr-10 pl-3.5 text-sm placeholder:text-[#86868B] dark:placeholder:text-[#636366]"
+                          />
+                          <button
+                            type="button"
+                            aria-label={showAdminPw ? "隐藏密码" : "显示密码"}
+                            onClick={() => setShowAdminPw((v) => !v)}
+                            className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded-lg p-1 text-[#6E6E73] hover:text-[#1D1D1F] dark:text-[#98989D] dark:hover:text-[#F5F5F7]"
+                          >
+                            {showAdminPw ? (
+                              <EyeOff className="h-4 w-4" />
+                            ) : (
+                              <Eye className="h-4 w-4" />
+                            )}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="modal-admin-confirm"
+                          className="mb-1.5 block text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]"
+                        >
+                          确认密码 *
+                        </label>
+                        <input
+                          id="modal-admin-confirm"
+                          type={showAdminPw ? "text" : "password"}
+                          required
+                          minLength={6}
+                          autoComplete="new-password"
+                          value={adminConfirmPassword}
+                          onChange={(e) => setAdminConfirmPassword(e.target.value)}
+                          placeholder="再次输入密码"
+                          className="am-glass-input w-full rounded-xl px-3.5 py-2.5 text-sm placeholder:text-[#86868B] dark:placeholder:text-[#636366]"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="pt-1">
+                      <button
+                        type="submit"
+                        disabled={submitting}
+                        className="am-glass-btn-contrast inline-flex w-full items-center justify-center gap-1.5 rounded-full px-5 py-2.5 text-xs font-semibold whitespace-nowrap disabled:opacity-50"
+                      >
+                        {submitting ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <ShieldCheck className="h-3.5 w-3.5" />
+                        )}
+                        <span>{submitting ? "正在初始化管理员…" : "完成初始化并登录"}</span>
                       </button>
                     </div>
                   </form>

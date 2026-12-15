@@ -360,6 +360,9 @@ export const VinylCard3DViewer: React.FC<VinylCard3DViewerProps> = ({
 
       setLoadingTextures(true);
       try {
+        if (typeof document !== "undefined" && document.fonts?.ready) {
+          await document.fonts.ready;
+        }
         await yieldFrame();
         if (disposed) return;
 

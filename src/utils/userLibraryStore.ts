@@ -164,6 +164,35 @@ export function canUserSeeNotification(
   return msg.recipientUserId === user.id;
 }
 
+export function dedupeNotifications(
+  list: SystemNotificationMessage[],
+  user: UserProfile | null
+): SystemNotificationMessage[] {
+  const seenIds = new Set<string>();
+  const uniqueById: SystemNotificationMessage[] = [];
+  for (const item of list) {
+    if (!item || !item.id || seenIds.has(item.id)) continue;
+    seenIds.add(item.id);
+    uniqueById.push(item);
+  }
+  if (user?.role !== "admin") return uniqueById;
+
+  const adminReviewEntryIds = new Set<string>();
+  for (const item of uniqueById) {
+    if (item.type === "admin_review_request" && item.relatedEntryId) {
+      adminReviewEntryIds.add(item.relatedEntryId);
+    }
+  }
+  return uniqueById.filter(
+    (item) =>
+      !(
+        item.type === "upload_pending_notice" &&
+        item.relatedEntryId &&
+        adminReviewEntryIds.has(item.relatedEntryId)
+      )
+  );
+}
+
 export function readSyncUserLibraryStore(): UserLibraryStoreState {
   if (typeof window === "undefined") return { ...EMPTY_STATE };
   try {

@@ -9,6 +9,7 @@ import {
   resolveShowSpineText,
   resolveSpineDisplayMode,
   resolveSpineTextColor,
+  type CardTextAlign,
   type CardTextModuleId,
   type VinylCardData,
 } from "../types/card";
@@ -47,8 +48,16 @@ async function resolvePortableCoverUrl(coverUrl: string): Promise<string> {
     const fetchUrl = trimmed.startsWith("blob:")
       ? trimmed
       : resolveDisplayCoverUrl(trimmed);
-    const resp = await fetch(fetchUrl);
-    if (resp.ok) {
+    let resp: Response | null = null;
+    try {
+      resp = await fetch(fetchUrl);
+    } catch {
+      resp = null;
+    }
+    if ((!resp || !resp.ok) && /^https?:\/\//i.test(fetchUrl)) {
+      resp = await fetch(`/api/image-proxy?url=${encodeURIComponent(fetchUrl)}`);
+    }
+    if (resp && resp.ok) {
       const contentType = resp.headers.get("content-type") || "";
       if (contentType.startsWith("image/") || trimmed.startsWith("blob:")) {
         const blob = await resp.blob();
@@ -234,6 +243,14 @@ function sanitizeImportedCard(raw: Partial<VinylCardData>): VinylCardData {
     moduleFontSizes:
       raw.moduleFontSizes && typeof raw.moduleFontSizes === "object"
         ? raw.moduleFontSizes
+        : {},
+    moduleTextAligns:
+      raw.moduleTextAligns && typeof raw.moduleTextAligns === "object"
+        ? Object.fromEntries(
+            Object.entries(raw.moduleTextAligns).filter(
+              ([, v]) => v === "left" || v === "center" || v === "right" || v === "justify"
+            )
+          ) as Partial<Record<CardTextModuleId, CardTextAlign>>
         : {},
     coverShadow: resolveCoverShadowStrength(raw.coverShadow),
     showCropMarks: Boolean(raw.showCropMarks),
