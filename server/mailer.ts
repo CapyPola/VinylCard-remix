@@ -139,29 +139,17 @@ function renderVinylCodeEmailHtml(params: {
                 </tr>
               </table>
 
-              <!-- Pure CSS Vinyl Record Emblem + Headline -->
+              <!-- Website Brand Icon + Headline -->
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
                 <tr>
-                  <td width="64" valign="middle" style="padding-right:18px;">
-                    <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="56" height="56" style="width:56px;height:56px;border-radius:999px;background-color:#26262B;border:1px solid #3F3F46;">
-                      <tr>
-                        <td align="center" valign="middle" style="padding:8px;">
-                          <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="38" height="38" style="width:38px;height:38px;border-radius:999px;background-color:#18181B;border:1px solid #323238;">
-                            <tr>
-                              <td align="center" valign="middle" style="padding:9px;">
-                                <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="18" height="18" style="width:18px;height:18px;border-radius:999px;background-color:#D94B2B;">
-                                  <tr>
-                                    <td align="center" valign="middle">
-                                      <div style="width:4px;height:4px;border-radius:999px;background-color:#141416;margin:0 auto;font-size:0;line-height:0;">&nbsp;</div>
-                                    </td>
-                                  </tr>
-                                </table>
-                              </td>
-                            </tr>
-                          </table>
-                        </td>
-                      </tr>
-                    </table>
+                  <td width="72" valign="middle" style="padding-right:16px;">
+                    <img
+                      src="https://bu.dusays.com/2025/12/28/695147de20c81.jpg"
+                      alt="VinylCard"
+                      width="56"
+                      height="56"
+                      style="display:block;width:56px;height:56px;border-radius:14px;border:1px solid rgba(255,255,255,0.18);object-fit:cover;background-color:#26262B;"
+                    />
                   </td>
                   <td valign="middle">
                     <h1 style="margin:0 0 6px;font-size:21px;font-weight:700;letter-spacing:-0.2px;color:#FAFAFA;line-height:1.3;">
@@ -321,7 +309,11 @@ export async function sendPasswordResetCodeEmail(params: {
   await transporter.sendMail({
     from: cfg.from,
     to: params.to,
-    subject: `VinylCard 密码重置验证码 · ${params.code}`,
+    subject: "VinylCard 密码重置验证码",
+    headers: {
+      "Auto-Submitted": "auto-generated",
+      "X-Auto-Response-Suppress": "OOF, AutoReply",
+    },
     text,
     html,
   });
@@ -378,7 +370,11 @@ export async function sendRegistrationVerifyCodeEmail(params: {
   await transporter.sendMail({
     from: cfg.from,
     to: params.to,
-    subject: `VinylCard 注册邮箱验证码 · ${params.code}`,
+    subject: "VinylCard 注册邮箱验证码",
+    headers: {
+      "Auto-Submitted": "auto-generated",
+      "X-Auto-Response-Suppress": "OOF, AutoReply",
+    },
     text,
     html,
   });

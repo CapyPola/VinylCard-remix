@@ -14,14 +14,9 @@ export function resolveUserTitleTier(input?: {
 } | null): UserTitleTier {
   if (!input) return "member";
   if (input.role === "admin" || input.titleTier === "admin") return "admin";
-  const uid = input.id ?? input.userId ?? input.authorId ?? "";
-  const uname = (input.username ?? "").trim().toLowerCase();
-  const aname = (input.authorName ?? "").trim().toLowerCase();
-  if (uid === "user-admin-capypola" || uname === "capypola" || aname === "capypola") {
-    return "admin";
-  }
   if (input.titleTier === "test") return "test";
-  if (uid === "user-demo-test" || uname === "test" || aname === "test") {
+  const uid = input.id ?? input.userId ?? input.authorId ?? "";
+  if (uid === "user-demo-test") {
     return "test";
   }
   return "member";
