@@ -2803,7 +2803,7 @@ export default function App() {
                               options={CARD_FONT_OPTIONS.map((f) => ({
                                 value: f.value,
                                 label: f.label,
-                                description: f.description,
+                                group: f.group,
                                 fontFamily: f.fontFamily,
                               }))}
                               onChange={(val) =>

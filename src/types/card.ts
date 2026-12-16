@@ -68,6 +68,24 @@ export type CardFontPresetId =
   | "serif"
   | "editorial"
   | "system-sans"
+  | "zh-kaiti"
+  | "zh-xiaowei"
+  | "zh-mashanzheng"
+  | "zh-zhimangxing"
+  | "ja-noto-sans"
+  | "ja-noto-serif"
+  | "ja-shippori-mincho"
+  | "ja-zen-kaku"
+  | "ja-klee-one"
+  | "ja-hiragino-mincho"
+  | "en-jakarta"
+  | "en-inter"
+  | "en-fraunces"
+  | "en-playfair"
+  | "en-cormorant"
+  | "en-space-grotesk"
+  | "en-dm-serif"
+  | "en-helvetica"
   | "mono";
 
 export const CARD_TEXT_MODULE_LABELS: Record<CardTextModuleId, string> = {
@@ -89,37 +107,148 @@ export const CARD_TEXT_MODULE_LABELS: Record<CardTextModuleId, string> = {
 export const CARD_FONT_OPTIONS: Array<{
   value: CardFontPresetId;
   label: string;
-  description: string;
+  group: "中文字体" | "日文字体" | "英文字体";
   fontFamily: string;
 }> = [
+  // 中文字体
   {
     value: "default",
-    label: "默认黑体 (Plus Jakarta / 思源黑体)",
-    description: "现代清晰唱片档案标准排版",
-    fontFamily: '"Plus Jakarta Sans", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif',
+    label: "思源黑体",
+    group: "中文字体",
+    fontFamily: '"Noto Sans SC", "Plus Jakarta Sans", "PingFang SC", "Microsoft YaHei", sans-serif',
   },
   {
     value: "serif",
-    label: "典藏宋体 (Fraunces / 思源宋体)",
-    description: "温润典雅的人文衬线书卷气质",
-    fontFamily: '"Fraunces", "Noto Serif SC", "Songti SC", "SimSun", Georgia, serif',
+    label: "思源宋体",
+    group: "中文字体",
+    fontFamily: '"Noto Serif SC", "Fraunces", "Songti SC", "SimSun", Georgia, serif',
   },
   {
     value: "editorial",
-    label: "杂志展示衬线 (Playfair / 宋体)",
-    description: "高对比古典唱片内页杂志风格",
-    fontFamily: '"Playfair Display", "Noto Serif SC", "Songti SC", Georgia, serif',
+    label: "宋体",
+    group: "中文字体",
+    fontFamily: '"Songti SC", "STSong", "SimSun", "Noto Serif SC", Georgia, serif',
   },
   {
     value: "system-sans",
-    label: "极简无衬线 (SF Pro / 苹方)",
-    description: "原生系统紧凑中性几何黑体",
-    fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", sans-serif',
+    label: "苹方",
+    group: "中文字体",
+    fontFamily: '"PingFang SC", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Hiragino Sans GB", sans-serif',
+  },
+  {
+    value: "zh-kaiti",
+    label: "楷体",
+    group: "中文字体",
+    fontFamily: '"Kaiti SC", "STKaiti", "KaiTi", "Klee One", serif',
+  },
+  {
+    value: "zh-xiaowei",
+    label: "站酷小薇体",
+    group: "中文字体",
+    fontFamily: '"ZCOOL XiaoWei", "Noto Serif SC", serif',
+  },
+  {
+    value: "zh-mashanzheng",
+    label: "马善政楷书",
+    group: "中文字体",
+    fontFamily: '"Ma Shan Zheng", "Kaiti SC", "STKaiti", serif',
+  },
+  {
+    value: "zh-zhimangxing",
+    label: "钟齐志莽行书",
+    group: "中文字体",
+    fontFamily: '"Zhi Mang Xing", "Kaiti SC", "STKaiti", cursive',
+  },
+  // 日文字体
+  {
+    value: "ja-noto-sans",
+    label: "Noto Sans JP",
+    group: "日文字体",
+    fontFamily: '"Noto Sans JP", "Hiragino Kaku Gothic ProN", "Yu Gothic", "Meiryo", sans-serif',
+  },
+  {
+    value: "ja-noto-serif",
+    label: "Noto Serif JP",
+    group: "日文字体",
+    fontFamily: '"Noto Serif JP", "Hiragino Mincho ProN", "Yu Mincho", serif',
+  },
+  {
+    value: "ja-shippori-mincho",
+    label: "Shippori Mincho",
+    group: "日文字体",
+    fontFamily: '"Shippori Mincho", "Noto Serif JP", "Hiragino Mincho ProN", serif',
+  },
+  {
+    value: "ja-zen-kaku",
+    label: "Zen Kaku Gothic New",
+    group: "日文字体",
+    fontFamily: '"Zen Kaku Gothic New", "Noto Sans JP", "Hiragino Kaku Gothic ProN", sans-serif',
+  },
+  {
+    value: "ja-klee-one",
+    label: "Klee One",
+    group: "日文字体",
+    fontFamily: '"Klee One", "Noto Serif JP", "Hiragino Mincho ProN", serif',
+  },
+  {
+    value: "ja-hiragino-mincho",
+    label: "ヒラギノ明朝",
+    group: "日文字体",
+    fontFamily: '"Hiragino Mincho ProN", "Hiragino Mincho Pro", "Yu Mincho", "Noto Serif JP", serif',
+  },
+  // 英文字体
+  {
+    value: "en-jakarta",
+    label: "Plus Jakarta Sans",
+    group: "英文字体",
+    fontFamily: '"Plus Jakarta Sans", "Noto Sans SC", sans-serif',
+  },
+  {
+    value: "en-inter",
+    label: "Inter",
+    group: "英文字体",
+    fontFamily: '"Inter", "Noto Sans SC", sans-serif',
+  },
+  {
+    value: "en-fraunces",
+    label: "Fraunces",
+    group: "英文字体",
+    fontFamily: '"Fraunces", "Noto Serif SC", Georgia, serif',
+  },
+  {
+    value: "en-playfair",
+    label: "Playfair Display",
+    group: "英文字体",
+    fontFamily: '"Playfair Display", "Noto Serif SC", Georgia, serif',
+  },
+  {
+    value: "en-cormorant",
+    label: "Cormorant Garamond",
+    group: "英文字体",
+    fontFamily: '"Cormorant Garamond", "Noto Serif SC", Georgia, serif',
+  },
+  {
+    value: "en-space-grotesk",
+    label: "Space Grotesk",
+    group: "英文字体",
+    fontFamily: '"Space Grotesk", "Noto Sans SC", sans-serif',
+  },
+  {
+    value: "en-dm-serif",
+    label: "DM Serif Display",
+    group: "英文字体",
+    fontFamily: '"DM Serif Display", "Noto Serif SC", Georgia, serif',
+  },
+  {
+    value: "en-helvetica",
+    label: "Helvetica Neue",
+    group: "英文字体",
+    fontFamily: '"Helvetica Neue", Helvetica, Arial, "PingFang SC", "Noto Sans SC", sans-serif',
   },
   {
     value: "mono",
-    label: "等宽档案体 (JetBrains Mono)",
-    description: "适合编目编号、日期与曲目对齐",
+    label: "JetBrains Mono",
+    group: "英文字体",
     fontFamily: '"JetBrains Mono", "Noto Sans SC", ui-monospace, SFMono-Regular, monospace',
   },
 ];

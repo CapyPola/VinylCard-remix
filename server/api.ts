@@ -27,6 +27,10 @@ import {
   sendWeComReviewNotification,
   sendWeComTestNotification,
 } from "./wecom.ts";
+import {
+  isSmtpConfigured,
+  sendPasswordResetCodeEmail,
+} from "./mailer.ts";
 
 function resolvePublicAppUrl(): string {
   const raw = (process.env.APP_URL || "").trim().replace(/\/+$/, "");
@@ -1259,6 +1263,201 @@ export function registerDatabaseApi(app: Express): void {
     }
     clearSessionCookie(req, res);
     res.json({ ok: true });
+  });
+
+  // In-memory rate limits for password reset endpoints (per IP)
+  const resetRateMap = new Map<string, number[]>();
+  const isResetRateLimited = (bucket: string, maxHits: number, windowMs: number): boolean => {
+    const now = Date.now();
+    const list = (resetRateMap.get(bucket) || []).filter((ts) => now - ts < windowMs);
+    if (list.length >= maxHits) {
+      resetRateMap.set(bucket, list);
+      return true;
+    }
+    list.push(now);
+    resetRateMap.set(bucket, list);
+    return false;
+  };
+  const hashResetCode = (userId: string, code: string): string =>
+    crypto.createHash("sha256").update(`vc_reset:${userId}:${code}`).digest("hex");
+
+  app.post("/api/db/auth/forgot-password", async (req: Request, res: Response) => {
+    if (!isSmtpConfigured()) {
+      res.status(503).json({
+        error: "服务器尚未配置发信邮箱（SMTP），请联系管理员配置后再使用邮箱找回密码",
+      });
+      return;
+    }
+
+    const email = String(req.body?.email || "").trim().toLowerCase();
+    if (!validateEmailFormat(email)) {
+      res.status(400).json({ field: "email", error: "请输入真实有效的绑定邮箱地址" });
+      return;
+    }
+
+    const clientIp =
+      (String(req.headers["x-forwarded-for"] || "").split(",")[0] || "").trim() ||
+      req.socket.remoteAddress ||
+      "unknown";
+    if (isResetRateLimited(`forgot:${clientIp}`, 6, 10 * 60 * 1000)) {
+      res.status(429).json({ error: "操作过于频繁，请 10 分钟后再试" });
+      return;
+    }
+
+    const db = getDb();
+    const now = Date.now();
+    const cooldownMs = 60 * 1000;
+    const genericOkMessage =
+      "若该邮箱已绑定账号，我们已发送 6 位一次性验证码，请在 15 分钟内查收邮件（含垃圾箱）";
+
+    const user = db
+      .prepare("SELECT id, nickname, username, email FROM users WHERE email != '' AND LOWER(email) = LOWER(?)")
+      .get(email) as { id: string; nickname: string; username: string; email: string } | undefined;
+
+    if (!user) {
+      res.json({ ok: true, cooldownSeconds: 60, message: genericOkMessage });
+      return;
+    }
+
+    const recent = db
+      .prepare(
+        `SELECT created_at FROM password_reset_codes
+         WHERE user_id = ? ORDER BY created_at DESC LIMIT 1`
+      )
+      .get(user.id) as { created_at: number } | undefined;
+    if (recent && now - Number(recent.created_at) < cooldownMs) {
+      const waitSec = Math.max(1, Math.ceil((cooldownMs - (now - Number(recent.created_at))) / 1000));
+      res.status(429).json({ error: `发送过于频繁，请 ${waitSec} 秒后再试` });
+      return;
+    }
+
+    // Invalidate previous unused codes for this user
+    db.prepare("UPDATE password_reset_codes SET used = 1 WHERE user_id = ? AND used = 0").run(
+      user.id
+    );
+
+    const code = crypto.randomInt(100000, 1000000).toString();
+    const codeId = `rst-${now}-${crypto.randomBytes(6).toString("hex")}`;
+    const expiresMinutes = 15;
+    const expiresAt = now + expiresMinutes * 60 * 1000;
+
+    db.prepare(
+      `INSERT INTO password_reset_codes (id, user_id, email, code_hash, attempts, used, expires_at, created_at)
+       VALUES (?, ?, ?, ?, 0, 0, ?, ?)`
+    ).run(codeId, user.id, user.email.toLowerCase(), hashResetCode(user.id, code), expiresAt, now);
+
+    try {
+      await sendPasswordResetCodeEmail({
+        to: user.email,
+        nickname: user.nickname || user.username,
+        code,
+        expiresMinutes,
+      });
+    } catch {
+      db.prepare("DELETE FROM password_reset_codes WHERE id = ?").run(codeId);
+      res.status(502).json({
+        error: "验证码邮件发送失败，请稍后重试或联系管理员检查 SMTP 发信配置",
+      });
+      return;
+    }
+
+    res.json({ ok: true, cooldownSeconds: 60, message: genericOkMessage });
+  });
+
+  app.post("/api/db/auth/reset-password", (req: Request, res: Response) => {
+    const email = String(req.body?.email || "").trim().toLowerCase();
+    const code = String(req.body?.code || "").trim();
+    const newPassword = String(req.body?.newPassword || "");
+
+    if (!validateEmailFormat(email)) {
+      res.status(400).json({ field: "email", error: "请输入有效的绑定邮箱地址" });
+      return;
+    }
+    if (!/^\d{6}$/.test(code)) {
+      res.status(400).json({ field: "code", error: "请输入 6 位数字验证码" });
+      return;
+    }
+    const pwErr = validatePasswordFormat(newPassword);
+    if (pwErr) {
+      res.status(400).json({ field: "password", error: pwErr });
+      return;
+    }
+
+    const clientIp =
+      (String(req.headers["x-forwarded-for"] || "").split(",")[0] || "").trim() ||
+      req.socket.remoteAddress ||
+      "unknown";
+    if (isResetRateLimited(`reset:${clientIp}`, 12, 10 * 60 * 1000)) {
+      res.status(429).json({ error: "尝试次数过多，请 10 分钟后再试" });
+      return;
+    }
+
+    const db = getDb();
+    const now = Date.now();
+    const record = db
+      .prepare(
+        `SELECT * FROM password_reset_codes
+         WHERE LOWER(email) = LOWER(?) AND used = 0
+         ORDER BY created_at DESC LIMIT 1`
+      )
+      .get(email) as
+      | {
+          id: string;
+          user_id: string;
+          code_hash: string;
+          attempts: number;
+          expires_at: number;
+        }
+      | undefined;
+
+    if (!record || Number(record.expires_at) < now || Number(record.attempts) >= 5) {
+      if (record) {
+        db.prepare("UPDATE password_reset_codes SET used = 1 WHERE id = ?").run(record.id);
+      }
+      res.status(400).json({ error: "验证码已失效或错误次数过多，请重新获取" });
+      return;
+    }
+
+    const expectedHex = record.code_hash;
+    const actualHex = hashResetCode(record.user_id, code);
+    const expectedBuf = Buffer.from(expectedHex, "hex");
+    const actualBuf = Buffer.from(actualHex, "hex");
+    const matched =
+      expectedBuf.length === actualBuf.length &&
+      crypto.timingSafeEqual(expectedBuf, actualBuf);
+
+    if (!matched) {
+      const nextAttempts = Number(record.attempts) + 1;
+      db.prepare("UPDATE password_reset_codes SET attempts = ?, used = ? WHERE id = ?").run(
+        nextAttempts,
+        nextAttempts >= 5 ? 1 : 0,
+        record.id
+      );
+      res.status(400).json({ error: "验证码不正确，请检查邮件后重试" });
+      return;
+    }
+
+    // Atomically mark code used, update password hash, revoke all old sessions, and log security notice
+    db.prepare("UPDATE password_reset_codes SET used = 1 WHERE user_id = ?").run(record.user_id);
+    db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(
+      hashPassword(newPassword),
+      record.user_id
+    );
+    db.prepare("DELETE FROM sessions WHERE user_id = ?").run(record.user_id);
+    db.prepare(
+      `INSERT INTO notifications (id, recipient_user_id, type, subject, preview_text, body, sender_name, is_read, created_at)
+       VALUES (?, ?, 'security', ?, ?, ?, 'VinylCard 安全中心', 0, ?)`
+    ).run(
+      `mail-pw-reset-${record.user_id}-${now}`,
+      record.user_id,
+      "账号密码已通过邮箱验证重置",
+      "你的登录密码刚刚完成重置，所有旧设备登录状态已自动退出。",
+      "你好：\n\n你的 VinylCard 账号密码刚刚通过绑定邮箱验证码完成重置。为了保障账号安全，所有此前的登录会话已自动注销，请使用新密码重新登录。\n\n如非本人操作，请立即再次重置密码并检查邮箱安全。",
+      now
+    );
+
+    clearSessionCookie(req, res);
+    res.json({ ok: true, message: "密码已重置，请使用新密码登录" });
   });
 
   app.patch("/api/db/auth/profile", requireAuth, async (req: AuthRequest, res: Response) => {

@@ -1126,7 +1126,7 @@ export const CommunityGalleryPanel: React.FC<CommunityGalleryPanelProps> = ({
                       {detailEntry.card.catalogNumber && (
                         <div className="font-mono">
                           <span className="font-sans text-[#6E6E73] dark:text-[#98989D]">
-                            编目编号：
+                            唱片编号：
                           </span>
                           {detailEntry.card.catalogNumber}
                         </div>

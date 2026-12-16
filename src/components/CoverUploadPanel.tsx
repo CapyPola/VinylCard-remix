@@ -229,7 +229,7 @@ export const CoverUploadPanel: React.FC<CoverUploadPanelProps> = ({
             本地上传唱片封面
           </span>
           <span className={compact ? "text-[11px] text-[#6E6E73] dark:text-[#98989D]" : "text-xs text-[#6E6E73] dark:text-[#98989D]"}>
-            自动居中裁切为 1:1 方形封套
+            将自动居中裁切为方形
           </span>
         </div>
 
@@ -280,7 +280,7 @@ export const CoverUploadPanel: React.FC<CoverUploadPanelProps> = ({
               compact ? "mt-0.5 text-[11px]" : "mt-1 text-xs"
             }`}
           >
-            ≤ 1.5 MB 保留原图，超出会自动压缩（超过 3 MB 会提醒）；流媒体/直链仅存链接
+            超出1.5MB的图片将会压缩，建议使用流媒体链接获取封面
           </div>
           <input
             ref={fileInputRef}
