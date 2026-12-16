@@ -9,6 +9,31 @@ function escapeHtml(raw: string): string {
     .replace(/'/g, "&#39;");
 }
 
+function resolveFromAddress(
+  fromRaw: string,
+  user: string
+): string | { name: string; address: string } {
+  const cleanUser = user.trim();
+  const raw = fromRaw.trim();
+  if (!raw) {
+    return cleanUser ? { name: "VinylCard 唱片社区", address: cleanUser } : "";
+  }
+  const bracketMatch = raw.match(/^(.*)<([^>]+)>$/);
+  if (bracketMatch) {
+    const name = bracketMatch[1].trim().replace(/^["']|["']$/g, "");
+    const address = bracketMatch[2].trim();
+    if (address) {
+      return name ? { name, address } : address;
+    }
+  }
+  if (raw.includes("@")) {
+    return raw;
+  }
+  // If only a display name is configured (e.g. SMTP_FROM=VinylCard唱片社区),
+  // automatically attach SMTP_USER so strict providers like QQ Mail accept it.
+  return cleanUser ? { name: raw, address: cleanUser } : "";
+}
+
 function getSmtpConfig() {
   const host = (process.env.SMTP_HOST || "").trim();
   const user = (process.env.SMTP_USER || "").trim();
@@ -17,8 +42,7 @@ function getSmtpConfig() {
   const secureEnv = (process.env.SMTP_SECURE || "").trim().toLowerCase();
   const port = Number.isFinite(portRaw) && portRaw > 0 ? portRaw : secureEnv === "false" ? 587 : 465;
   const secure = secureEnv ? secureEnv === "true" || secureEnv === "1" : port === 465;
-  const fromRaw = (process.env.SMTP_FROM || "").trim();
-  const from = fromRaw || (user ? `VinylCard <${user}>` : "");
+  const from = resolveFromAddress(process.env.SMTP_FROM || "", user);
 
   return { host, port, secure, user, pass, from };
 }
@@ -28,66 +52,71 @@ export function isSmtpConfigured(): boolean {
   return Boolean(cfg.host && cfg.user && cfg.pass && cfg.from);
 }
 
-export async function sendPasswordResetCodeEmail(params: {
-  to: string;
-  nickname: string;
+export function formatSafeSmtpError(err: unknown): string {
+  if (!err || typeof err !== "object") return String(err);
+  const e = err as {
+    code?: string;
+    responseCode?: number;
+    command?: string;
+    message?: string;
+  };
+  return [
+    e.code ? `code=${e.code}` : "",
+    e.responseCode ? `status=${e.responseCode}` : "",
+    e.command ? `cmd=${e.command}` : "",
+    e.message ? `msg=${e.message}` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+function renderVinylCodeEmailHtml(params: {
+  titleTag: string;
+  catalogLeft: string;
+  catalogRight: string;
+  headline: string;
+  subtitle: string;
+  greeting: string;
+  leadText: string;
+  codeLabel: string;
   code: string;
   expiresMinutes: number;
-}): Promise<void> {
-  const cfg = getSmtpConfig();
-  if (!cfg.host || !cfg.user || !cfg.pass || !cfg.from) {
-    throw new Error("SMTP 发信服务尚未配置");
-  }
-
-  const transporter = nodemailer.createTransport({
-    host: cfg.host,
-    port: cfg.port,
-    secure: cfg.secure,
-    auth: {
-      user: cfg.user,
-      pass: cfg.pass,
-    },
-    connectionTimeout: 10000,
-    greetingTimeout: 10000,
-    socketTimeout: 15000,
-  });
-
-  const safeNick = escapeHtml(params.nickname || "藏家");
+  tipOneLabel: string;
+  tipOneText: string;
+  tipTwoLabel: string;
+  tipTwoText: string;
+  preheader: string;
+}): string {
+  const safeTitle = escapeHtml(params.titleTag);
+  const safeCatLeft = escapeHtml(params.catalogLeft);
+  const safeCatRight = escapeHtml(params.catalogRight);
+  const safeHeadline = escapeHtml(params.headline);
+  const safeSubtitle = escapeHtml(params.subtitle);
+  const safeGreeting = escapeHtml(params.greeting);
+  const safeLead = escapeHtml(params.leadText);
+  const safeCodeLabel = escapeHtml(params.codeLabel);
   const safeCode = escapeHtml(params.code);
   const safeMinutes = escapeHtml(String(params.expiresMinutes));
+  const safeTipOneLabel = escapeHtml(params.tipOneLabel);
+  const safeTipOneText = escapeHtml(params.tipOneText);
+  const safeTipTwoLabel = escapeHtml(params.tipTwoLabel);
+  const safeTipTwoText = escapeHtml(params.tipTwoText);
+  const safePreheader = escapeHtml(params.preheader);
   const year = new Date().getFullYear();
 
-  const text = [
-    `VinylCard · 唱片档案社区`,
-    `━━━━━━━━━━━━━━━━━━━━`,
-    ``,
-    `你好，${params.nickname || "藏家"}：`,
-    ``,
-    `你正在通过绑定邮箱重置账号登录密码。`,
-    `你的一次性验证码为：`,
-    ``,
-    `    ${params.code}`,
-    ``,
-    `该验证码将在 ${params.expiresMinutes} 分钟内有效，且仅可使用一次。`,
-    `请勿将验证码透露给任何人。如果这不是你本人的操作，请直接忽略此邮件，你的原密码不会被修改。`,
-    ``,
-    `— VinylCard 唱片档案社区`,
-    `此邮件由系统自动发送，请勿直接回复。`,
-  ].join("\n");
-
-  const html = `<!DOCTYPE html>
+  return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="light" />
   <meta name="supported-color-schemes" content="light" />
-  <title>VinylCard 密码重置验证码</title>
+  <title>${safeTitle}</title>
 </head>
 <body style="margin:0;padding:0;background-color:#F2EFEA;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif;color:#18181B;-webkit-font-smoothing:antialiased;">
   <!-- Preheader -->
   <div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all;">
-    你的一次性验证码是 ${safeCode}，${safeMinutes} 分钟内有效。&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;
+    ${safePreheader}&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;
   </div>
 
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#F2EFEA;padding:36px 16px;">
@@ -102,10 +131,10 @@ export async function sendPasswordResetCodeEmail(params: {
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:22px;">
                 <tr>
                   <td style="font-family:'SF Mono','JetBrains Mono',Menlo,Consolas,monospace;font-size:10px;letter-spacing:2px;color:#A1A1AA;text-transform:uppercase;">
-                    VINYLCARD &middot; SECURITY
+                    ${safeCatLeft}
                   </td>
                   <td align="right" style="font-family:'SF Mono','JetBrains Mono',Menlo,Consolas,monospace;font-size:10px;letter-spacing:1.5px;color:#71717A;text-transform:uppercase;">
-                    SIDE A &middot; 33&#8531; RPM
+                    ${safeCatRight}
                   </td>
                 </tr>
               </table>
@@ -136,10 +165,10 @@ export async function sendPasswordResetCodeEmail(params: {
                   </td>
                   <td valign="middle">
                     <h1 style="margin:0 0 6px;font-size:21px;font-weight:700;letter-spacing:-0.2px;color:#FAFAFA;line-height:1.3;">
-                      重置你的登录密码
+                      ${safeHeadline}
                     </h1>
                     <p style="margin:0;font-size:13px;color:#A1A1AA;line-height:1.4;">
-                      唱片档案社区 &middot; 账号安全验证
+                      ${safeSubtitle}
                     </p>
                   </td>
                 </tr>
@@ -156,10 +185,10 @@ export async function sendPasswordResetCodeEmail(params: {
           <tr>
             <td style="padding:32px 32px 28px;">
               <p style="margin:0 0 10px;font-size:15px;font-weight:600;color:#18181B;line-height:1.5;">
-                你好，${safeNick}
+                ${safeGreeting}
               </p>
               <p style="margin:0 0 24px;font-size:14px;color:#52525B;line-height:1.75;">
-                我们收到了你的密码重置请求。请在登录弹窗的找回密码页面中，输入下方 6 位一次性验证码以设置新密码：
+                ${safeLead}
               </p>
 
               <!-- Archival Serial Ticket / Code Block -->
@@ -167,7 +196,7 @@ export async function sendPasswordResetCodeEmail(params: {
                 <tr>
                   <td align="center" style="padding:22px 20px 20px;">
                     <div style="margin:0 0 10px;font-family:'SF Mono','JetBrains Mono',Menlo,Consolas,monospace;font-size:10px;font-weight:600;letter-spacing:2.4px;color:#8A8175;text-transform:uppercase;">
-                      ONE-TIME VERIFICATION CODE
+                      ${safeCodeLabel}
                     </div>
                     <div style="margin:0 0 12px;font-family:'SF Mono','JetBrains Mono',Menlo,Consolas,'Courier New',monospace;font-size:34px;font-weight:700;letter-spacing:10px;color:#141416;line-height:1.2;padding-left:10px;user-select:all;-webkit-user-select:all;">${safeCode}</div>
                     <div style="display:inline-block;padding:4px 12px;background-color:#FFFFFF;border:1px solid #E6E0D6;border-radius:999px;font-size:11px;color:#716A60;">
@@ -182,10 +211,10 @@ export async function sendPasswordResetCodeEmail(params: {
                 <tr>
                   <td style="padding:14px 18px;">
                     <p style="margin:0 0 6px;font-size:12px;color:#3F3F46;line-height:1.65;">
-                      <strong style="color:#18181B;">单次有效：</strong>该验证码仅可使用一次，重设密码成功后将自动退出所有设备上的旧登录状态。
+                      <strong style="color:#18181B;">${safeTipOneLabel}</strong>${safeTipOneText}
                     </p>
                     <p style="margin:0;font-size:12px;color:#52525B;line-height:1.65;">
-                      <strong style="color:#18181B;">如非本人操作：</strong>请直接忽略本邮件并勿将验证码透露给他人，你的原密码不会被修改。
+                      <strong style="color:#18181B;">${safeTipTwoLabel}</strong>${safeTipTwoText}
                     </p>
                   </td>
                 </tr>
@@ -222,11 +251,134 @@ export async function sendPasswordResetCodeEmail(params: {
   </table>
 </body>
 </html>`.trim();
+}
+
+function createTransporter(cfg: ReturnType<typeof getSmtpConfig>) {
+  return nodemailer.createTransport({
+    host: cfg.host,
+    port: cfg.port,
+    secure: cfg.secure,
+    auth: {
+      user: cfg.user,
+      pass: cfg.pass,
+    },
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 15000,
+  });
+}
+
+export async function sendPasswordResetCodeEmail(params: {
+  to: string;
+  nickname: string;
+  code: string;
+  expiresMinutes: number;
+}): Promise<void> {
+  const cfg = getSmtpConfig();
+  if (!cfg.host || !cfg.user || !cfg.pass || !cfg.from) {
+    throw new Error("SMTP 发信服务尚未配置");
+  }
+
+  const transporter = createTransporter(cfg);
+  const displayName = params.nickname || "藏家";
+
+  const text = [
+    `VinylCard · 唱片档案社区`,
+    `━━━━━━━━━━━━━━━━━━━━`,
+    ``,
+    `你好，${displayName}：`,
+    ``,
+    `你正在通过绑定邮箱重置账号登录密码。`,
+    `你的一次性验证码为：`,
+    ``,
+    `    ${params.code}`,
+    ``,
+    `该验证码将在 ${params.expiresMinutes} 分钟内有效，且仅可使用一次。`,
+    `请勿将验证码透露给任何人。如果这不是你本人的操作，请直接忽略此邮件，你的原密码不会被修改。`,
+    ``,
+    `— VinylCard 唱片档案社区`,
+    `此邮件由系统自动发送，请勿直接回复。`,
+  ].join("\n");
+
+  const html = renderVinylCodeEmailHtml({
+    titleTag: "VinylCard 密码重置验证码",
+    catalogLeft: "VINYLCARD · SECURITY",
+    catalogRight: "SIDE A · 33⅓ RPM",
+    headline: "重置你的登录密码",
+    subtitle: "唱片档案社区 · 账号安全验证",
+    greeting: `你好，${displayName}`,
+    leadText: "我们收到了你的密码重置请求。请在登录弹窗的找回密码页面中，输入下方 6 位一次性验证码以设置新密码：",
+    codeLabel: "ONE-TIME VERIFICATION CODE",
+    code: params.code,
+    expiresMinutes: params.expiresMinutes,
+    tipOneLabel: "单次有效：",
+    tipOneText: "该验证码仅可使用一次，重设密码成功后将自动退出所有设备上的旧登录状态。",
+    tipTwoLabel: "如非本人操作：",
+    tipTwoText: "请直接忽略本邮件并勿将验证码透露给他人，你的原密码不会被修改。",
+    preheader: `你的一次性密码重置验证码是 ${params.code}，${params.expiresMinutes} 分钟内有效。`,
+  });
 
   await transporter.sendMail({
     from: cfg.from,
     to: params.to,
     subject: `VinylCard 密码重置验证码 · ${params.code}`,
+    text,
+    html,
+  });
+}
+
+export async function sendRegistrationVerifyCodeEmail(params: {
+  to: string;
+  code: string;
+  expiresMinutes: number;
+}): Promise<void> {
+  const cfg = getSmtpConfig();
+  if (!cfg.host || !cfg.user || !cfg.pass || !cfg.from) {
+    throw new Error("SMTP 发信服务尚未配置");
+  }
+
+  const transporter = createTransporter(cfg);
+
+  const text = [
+    `VinylCard · 唱片档案社区`,
+    `━━━━━━━━━━━━━━━━━━━━`,
+    ``,
+    `你好，欢迎来到 VinylCard：`,
+    ``,
+    `你正在使用此邮箱注册 VinylCard 账号。`,
+    `你的注册邮箱验证码为：`,
+    ``,
+    `    ${params.code}`,
+    ``,
+    `该验证码将在 ${params.expiresMinutes} 分钟内有效，且仅可使用一次。`,
+    `如非本人操作，请直接忽略本邮件。`,
+    ``,
+    `— VinylCard 唱片档案社区`,
+    `此邮件由系统自动发送，请勿直接回复。`,
+  ].join("\n");
+
+  const html = renderVinylCodeEmailHtml({
+    titleTag: "VinylCard 注册邮箱验证码",
+    catalogLeft: "VINYLCARD · WELCOME",
+    catalogRight: "SIDE A · 33⅓ RPM",
+    headline: "验证你的注册邮箱",
+    subtitle: "唱片档案社区 · 新成员入驻验证",
+    greeting: "你好，未来的唱片藏家",
+    leadText: "欢迎加入 VinylCard！请在注册页面输入下方 6 位一次性验证码，完成邮箱验证后即可创建你的专属账号：",
+    codeLabel: "EMAIL VERIFICATION CODE",
+    code: params.code,
+    expiresMinutes: params.expiresMinutes,
+    tipOneLabel: "单次有效：",
+    tipOneText: `该验证码将在 ${params.expiresMinutes} 分钟内失效，完成注册验证后立即作废。`,
+    tipTwoLabel: "如非本人操作：",
+    tipTwoText: "请直接忽略本邮件并勿将验证码透露给他人，不会为你创建任何账号。",
+    preheader: `你的 VinylCard 注册邮箱验证码是 ${params.code}，${params.expiresMinutes} 分钟内有效。`,
+  });
+
+  await transporter.sendMail({
+    from: cfg.from,
+    to: params.to,
+    subject: `VinylCard 注册邮箱验证码 · ${params.code}`,
     text,
     html,
   });

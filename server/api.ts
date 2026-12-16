@@ -28,8 +28,10 @@ import {
   sendWeComTestNotification,
 } from "./wecom.ts";
 import {
+  formatSafeSmtpError,
   isSmtpConfigured,
   sendPasswordResetCodeEmail,
+  sendRegistrationVerifyCodeEmail,
 } from "./mailer.ts";
 
 function resolvePublicAppUrl(): string {
@@ -1073,11 +1075,120 @@ export function registerDatabaseApi(app: Express): void {
     });
   });
 
+  // In-memory rate limits for email verification & password reset endpoints (per IP)
+  const resetRateMap = new Map<string, number[]>();
+  const isResetRateLimited = (bucket: string, maxHits: number, windowMs: number): boolean => {
+    const now = Date.now();
+    const list = (resetRateMap.get(bucket) || []).filter((ts) => now - ts < windowMs);
+    if (list.length >= maxHits) {
+      resetRateMap.set(bucket, list);
+      return true;
+    }
+    list.push(now);
+    resetRateMap.set(bucket, list);
+    return false;
+  };
+  const hashResetCode = (userId: string, code: string): string =>
+    crypto.createHash("sha256").update(`vc_reset:${userId}:${code}`).digest("hex");
+  const hashRegisterCode = (email: string, code: string): string =>
+    crypto.createHash("sha256").update(`vc_reg:${email.toLowerCase()}:${code}`).digest("hex");
+
+  app.post("/api/db/auth/send-register-code", async (req: Request, res: Response) => {
+    if (!isSmtpConfigured()) {
+      res.status(503).json({
+        error: "服务器尚未配置发信邮箱（SMTP），请联系管理员配置后再进行邮箱验证",
+      });
+      return;
+    }
+
+    const email = String(req.body?.email || "").trim().toLowerCase();
+    if (!validateEmailFormat(email)) {
+      res.status(400).json({ field: "email", error: "邮箱格式不正确，请输入真实有效的邮箱地址" });
+      return;
+    }
+
+    const clientIp =
+      (String(req.headers["x-forwarded-for"] || "").split(",")[0] || "").trim() ||
+      req.socket.remoteAddress ||
+      "unknown";
+    if (isResetRateLimited(`regcode:${clientIp}`, 6, 10 * 60 * 1000)) {
+      res.status(429).json({ error: "发送过于频繁，请 10 分钟后再试" });
+      return;
+    }
+
+    const db = getDb();
+    const dupEmail = db
+      .prepare("SELECT id FROM users WHERE LOWER(email) = LOWER(?)")
+      .get(email) as { id: string } | undefined;
+    if (dupEmail) {
+      res.status(409).json({ field: "email", error: "该邮箱已被注册，请更换其他邮箱" });
+      return;
+    }
+
+    const now = Date.now();
+    const cooldownMs = 60 * 1000;
+    const recent = db
+      .prepare(
+        `SELECT created_at FROM registration_email_codes
+         WHERE LOWER(email) = LOWER(?) ORDER BY created_at DESC LIMIT 1`
+      )
+      .get(email) as { created_at: number } | undefined;
+    if (recent && now - Number(recent.created_at) < cooldownMs) {
+      const waitSec = Math.max(1, Math.ceil((cooldownMs - (now - Number(recent.created_at))) / 1000));
+      res.status(429).json({ error: `发送过于频繁，请 ${waitSec} 秒后再试` });
+      return;
+    }
+
+    const mxCheck = await verifyEmailDomainDeliverable(email);
+    if (!mxCheck.ok) {
+      res.status(400).json({ field: "email", error: mxCheck.error });
+      return;
+    }
+
+    // Invalidate previous unused codes for this email
+    db.prepare(
+      "UPDATE registration_email_codes SET used = 1 WHERE LOWER(email) = LOWER(?) AND used = 0"
+    ).run(email);
+
+    const code = crypto.randomInt(100000, 1000000).toString();
+    const codeId = `reg-${now}-${crypto.randomBytes(6).toString("hex")}`;
+    const expiresMinutes = 15;
+    const expiresAt = now + expiresMinutes * 60 * 1000;
+
+    db.prepare(
+      `INSERT INTO registration_email_codes (id, email, code_hash, attempts, used, expires_at, created_at)
+       VALUES (?, ?, ?, 0, 0, ?, ?)`
+    ).run(codeId, email, hashRegisterCode(email, code), expiresAt, now);
+
+    try {
+      await sendRegistrationVerifyCodeEmail({
+        to: email,
+        code,
+        expiresMinutes,
+      });
+    } catch (err) {
+      db.prepare("DELETE FROM registration_email_codes WHERE id = ?").run(codeId);
+      console.error("[SMTP][register] 发送失败:", formatSafeSmtpError(err));
+      res.status(502).json({
+        error: "验证码邮件发送失败，请稍后重试或联系管理员检查 SMTP 发信配置",
+      });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      cooldownSeconds: 60,
+      message: "验证码已发送至你的邮箱，请在 15 分钟内查收（含垃圾箱）",
+    });
+  });
+
   app.post("/api/db/auth/register", async (req: Request, res: Response) => {
     const username = String(req.body?.username ?? "").trim();
     const nickname = String(req.body?.nickname ?? "").trim();
     const email = String(req.body?.email ?? "").trim().toLowerCase();
+    const emailCode = String(req.body?.emailCode ?? "").trim();
     const password = String(req.body?.password ?? "");
+    const autoLogin = req.body?.autoLogin !== false;
 
     if (!username) {
       res.status(400).json({ field: "username", error: "请输入用户名" });
@@ -1112,9 +1223,25 @@ export function registerDatabaseApi(app: Express): void {
       });
       return;
     }
+    if (!/^\d{6}$/.test(emailCode)) {
+      res.status(400).json({
+        field: "emailCode",
+        error: "请输入邮件中的 6 位数字邮箱验证码",
+      });
+      return;
+    }
     const passwordError = validatePasswordFormat(password);
     if (passwordError) {
       res.status(400).json({ field: "password", error: passwordError });
+      return;
+    }
+
+    const clientIp =
+      (String(req.headers["x-forwarded-for"] || "").split(",")[0] || "").trim() ||
+      req.socket.remoteAddress ||
+      "unknown";
+    if (isResetRateLimited(`register:${clientIp}`, 12, 10 * 60 * 1000)) {
+      res.status(429).json({ error: "尝试次数过多，请 10 分钟后再试" });
       return;
     }
 
@@ -1150,15 +1277,62 @@ export function registerDatabaseApi(app: Express): void {
       return;
     }
 
+    const now = Date.now();
+    const codeRecord = db
+      .prepare(
+        `SELECT * FROM registration_email_codes
+         WHERE LOWER(email) = LOWER(?) AND used = 0
+         ORDER BY created_at DESC LIMIT 1`
+      )
+      .get(email) as
+      | {
+          id: string;
+          code_hash: string;
+          attempts: number;
+          expires_at: number;
+        }
+      | undefined;
+
+    if (!codeRecord || Number(codeRecord.expires_at) < now || Number(codeRecord.attempts) >= 5) {
+      if (codeRecord) {
+        db.prepare("UPDATE registration_email_codes SET used = 1 WHERE id = ?").run(codeRecord.id);
+      }
+      res.status(400).json({
+        field: "emailCode",
+        error: "邮箱验证码已失效或错误次数过多，请重新获取",
+      });
+      return;
+    }
+
+    const expectedBuf = Buffer.from(codeRecord.code_hash, "hex");
+    const actualBuf = Buffer.from(hashRegisterCode(email, emailCode), "hex");
+    const codeMatched =
+      expectedBuf.length === actualBuf.length &&
+      crypto.timingSafeEqual(expectedBuf, actualBuf);
+
+    if (!codeMatched) {
+      const nextAttempts = Number(codeRecord.attempts) + 1;
+      db.prepare(
+        "UPDATE registration_email_codes SET attempts = ?, used = ? WHERE id = ?"
+      ).run(nextAttempts, nextAttempts >= 5 ? 1 : 0, codeRecord.id);
+      res.status(400).json({
+        field: "emailCode",
+        error: "邮箱验证码不正确，请检查邮件后重试",
+      });
+      return;
+    }
+
     const mxCheck = await verifyEmailDomainDeliverable(email);
     if (!mxCheck.ok) {
       res.status(400).json({ field: "email", error: mxCheck.error });
       return;
     }
 
-    const now = Date.now();
     const id = `user-${now}-${crypto.randomBytes(3).toString("hex")}`;
     try {
+      db.prepare(
+        "UPDATE registration_email_codes SET used = 1 WHERE LOWER(email) = LOWER(?)"
+      ).run(email);
       db.prepare(
         `INSERT INTO users (id, username, nickname, email, bio, avatar_url, role, title_tier, password_hash, created_at, last_login_at)
          VALUES (?, ?, ?, ?, '', '', 'member', 'member', ?, ?, ?)`
@@ -1185,10 +1359,14 @@ export function registerDatabaseApi(app: Express): void {
       return;
     }
 
-    const { token } = createSessionForUser(id);
-    setSessionCookie(req, res, token);
-    const loaded = loadUserWithPrefs(id);
-    res.status(201).json({ ok: true, user: loaded?.profile ?? null });
+    if (autoLogin) {
+      const { token } = createSessionForUser(id);
+      setSessionCookie(req, res, token);
+      const loaded = loadUserWithPrefs(id);
+      res.status(201).json({ ok: true, user: loaded?.profile ?? null });
+      return;
+    }
+    res.status(201).json({ ok: true, user: null });
   });
 
   app.post("/api/db/auth/login", (req: Request, res: Response) => {
@@ -1208,13 +1386,28 @@ export function registerDatabaseApi(app: Express): void {
     const envAdminUsername = (process.env.ADMIN_USERNAME || "CapyPola").trim();
 
     let user = db
-      .prepare("SELECT * FROM users WHERE username = ? OR (email != '' AND email = ?)")
-      .get(identifier, identifier) as DbUserRow | undefined;
+      .prepare(
+        `SELECT * FROM users
+         WHERE LOWER(TRIM(username)) = LOWER(?)
+            OR (TRIM(email) != '' AND LOWER(TRIM(email)) = LOWER(?))
+         ORDER BY CASE WHEN LOWER(TRIM(username)) = LOWER(?) THEN 0 ELSE 1 END
+         LIMIT 1`
+      )
+      .get(identifier, identifier, identifier) as DbUserRow | undefined;
+
+    const identifierMatchesEnvAdmin =
+      identifier.toLowerCase() === envAdminUsername.toLowerCase() ||
+      Boolean(
+        user &&
+          user.role === "admin" &&
+          user.email.trim() &&
+          user.email.trim().toLowerCase() === identifier.toLowerCase()
+      );
 
     // If ADMIN_PASSWORD is set via env, allow env-backed admin login & sync hash safely
     if (
       envAdminPassword &&
-      identifier.toLowerCase() === envAdminUsername.toLowerCase() &&
+      identifierMatchesEnvAdmin &&
       password.length === envAdminPassword.length &&
       crypto.timingSafeEqual(Buffer.from(password), Buffer.from(envAdminPassword))
     ) {
@@ -1265,21 +1458,7 @@ export function registerDatabaseApi(app: Express): void {
     res.json({ ok: true });
   });
 
-  // In-memory rate limits for password reset endpoints (per IP)
-  const resetRateMap = new Map<string, number[]>();
-  const isResetRateLimited = (bucket: string, maxHits: number, windowMs: number): boolean => {
-    const now = Date.now();
-    const list = (resetRateMap.get(bucket) || []).filter((ts) => now - ts < windowMs);
-    if (list.length >= maxHits) {
-      resetRateMap.set(bucket, list);
-      return true;
-    }
-    list.push(now);
-    resetRateMap.set(bucket, list);
-    return false;
-  };
-  const hashResetCode = (userId: string, code: string): string =>
-    crypto.createHash("sha256").update(`vc_reset:${userId}:${code}`).digest("hex");
+
 
   app.post("/api/db/auth/forgot-password", async (req: Request, res: Response) => {
     if (!isSmtpConfigured()) {
@@ -1353,8 +1532,9 @@ export function registerDatabaseApi(app: Express): void {
         code,
         expiresMinutes,
       });
-    } catch {
+    } catch (err) {
       db.prepare("DELETE FROM password_reset_codes WHERE id = ?").run(codeId);
+      console.error("[SMTP][forgot-password] 发送失败:", formatSafeSmtpError(err));
       res.status(502).json({
         error: "验证码邮件发送失败，请稍后重试或联系管理员检查 SMTP 发信配置",
       });

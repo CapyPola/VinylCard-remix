@@ -169,12 +169,25 @@ export function checkAccountAvailability(params: {
   return dbFetch<AvailabilityResponse>(`/api/db/auth/check-availability${qs ? `?${qs}` : ""}`);
 }
 
+export function requestRegistrationEmailCode(email: string): Promise<{
+  ok: boolean;
+  cooldownSeconds: number;
+  message: string;
+}> {
+  return dbFetch("/api/db/auth/send-register-code", {
+    method: "POST",
+    body: JSON.stringify({ email }),
+  });
+}
+
 export function registerDbAccount(input: {
   username: string;
   nickname: string;
   email: string;
+  emailCode: string;
   password: string;
-}): Promise<{ ok: boolean; user: UserProfile }> {
+  autoLogin?: boolean;
+}): Promise<{ ok: boolean; user: UserProfile | null }> {
   return dbFetch("/api/db/auth/register", {
     method: "POST",
     body: JSON.stringify(input),
