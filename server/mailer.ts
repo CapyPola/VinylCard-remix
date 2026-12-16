@@ -1,4 +1,42 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import nodemailer from "nodemailer";
+
+const EMAIL_LOGO_CID = "vinylcard-logo";
+const EMAIL_LOGO_FALLBACK_URL = "https://bu.dusays.com/2025/12/28/695147de20c81.jpg";
+const EMAIL_LOGO_PATH = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "assets",
+  "email-logo.jpg"
+);
+
+function getInlineLogoMeta(): {
+  src: string;
+  attachments: Array<{
+    filename: string;
+    path: string;
+    cid: string;
+    contentType: string;
+    contentDisposition: "inline";
+  }>;
+} {
+  if (fs.existsSync(EMAIL_LOGO_PATH)) {
+    return {
+      src: `cid:${EMAIL_LOGO_CID}`,
+      attachments: [
+        {
+          filename: "vinylcard-logo.jpg",
+          path: EMAIL_LOGO_PATH,
+          cid: EMAIL_LOGO_CID,
+          contentType: "image/jpeg",
+          contentDisposition: "inline",
+        },
+      ],
+    };
+  }
+  return { src: EMAIL_LOGO_FALLBACK_URL, attachments: [] };
+}
 
 function escapeHtml(raw: string): string {
   return raw
@@ -86,6 +124,7 @@ function renderVinylCodeEmailHtml(params: {
   tipTwoLabel: string;
   tipTwoText: string;
   preheader: string;
+  logoSrc: string;
 }): string {
   const safeTitle = escapeHtml(params.titleTag);
   const safeCatLeft = escapeHtml(params.catalogLeft);
@@ -144,11 +183,11 @@ function renderVinylCodeEmailHtml(params: {
                 <tr>
                   <td width="72" valign="middle" style="padding-right:16px;">
                     <img
-                      src="https://bu.dusays.com/2025/12/28/695147de20c81.jpg"
+                      src="${escapeHtml(params.logoSrc)}"
                       alt="VinylCard"
                       width="56"
                       height="56"
-                      style="display:block;width:56px;height:56px;border-radius:14px;border:1px solid rgba(255,255,255,0.18);object-fit:cover;background-color:#26262B;"
+                      style="display:block;width:56px;height:56px;border-radius:14px;border:1px solid rgba(255,255,255,0.18);object-fit:cover;background-color:#FFFFFF;"
                     />
                   </td>
                   <td valign="middle">
@@ -288,6 +327,8 @@ export async function sendPasswordResetCodeEmail(params: {
     `此邮件由系统自动发送，请勿直接回复。`,
   ].join("\n");
 
+  const logoMeta = getInlineLogoMeta();
+
   const html = renderVinylCodeEmailHtml({
     titleTag: "VinylCard 密码重置验证码",
     catalogLeft: "VINYLCARD · SECURITY",
@@ -304,6 +345,7 @@ export async function sendPasswordResetCodeEmail(params: {
     tipTwoLabel: "如非本人操作：",
     tipTwoText: "请直接忽略本邮件并勿将验证码透露给他人，你的原密码不会被修改。",
     preheader: `你的一次性密码重置验证码是 ${params.code}，${params.expiresMinutes} 分钟内有效。`,
+    logoSrc: logoMeta.src,
   });
 
   await transporter.sendMail({
@@ -314,6 +356,7 @@ export async function sendPasswordResetCodeEmail(params: {
       "Auto-Submitted": "auto-generated",
       "X-Auto-Response-Suppress": "OOF, AutoReply",
     },
+    attachments: logoMeta.attachments,
     text,
     html,
   });
@@ -349,6 +392,8 @@ export async function sendRegistrationVerifyCodeEmail(params: {
     `此邮件由系统自动发送，请勿直接回复。`,
   ].join("\n");
 
+  const logoMeta = getInlineLogoMeta();
+
   const html = renderVinylCodeEmailHtml({
     titleTag: "VinylCard 注册邮箱验证码",
     catalogLeft: "VINYLCARD · WELCOME",
@@ -365,6 +410,7 @@ export async function sendRegistrationVerifyCodeEmail(params: {
     tipTwoLabel: "如非本人操作：",
     tipTwoText: "请直接忽略本邮件并勿将验证码透露给他人，不会为你创建任何账号。",
     preheader: `你的 VinylCard 注册邮箱验证码是 ${params.code}，${params.expiresMinutes} 分钟内有效。`,
+    logoSrc: logoMeta.src,
   });
 
   await transporter.sendMail({
@@ -375,6 +421,7 @@ export async function sendRegistrationVerifyCodeEmail(params: {
       "Auto-Submitted": "auto-generated",
       "X-Auto-Response-Suppress": "OOF, AutoReply",
     },
+    attachments: logoMeta.attachments,
     text,
     html,
   });
