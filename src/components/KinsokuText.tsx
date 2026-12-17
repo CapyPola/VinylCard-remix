@@ -120,6 +120,7 @@ export const KinsokuText: React.FC<KinsokuTextProps> = ({
     lineBreak: "strict",
     wordBreak: "normal",
     overflowWrap: "break-word",
+    ...(whiteSpace === "pre-wrap" ? { whiteSpace: "pre-wrap" } : {}),
     ...style,
     textAlign: align,
   };
@@ -210,6 +211,7 @@ export const KinsokuText: React.FC<KinsokuTextProps> = ({
             key={idx}
             className="block"
             style={{
+              ...(whiteSpace === "pre-wrap" ? { whiteSpace: "pre-wrap" } : {}),
               textAlign: align === "justify" ? "left" : align,
               letterSpacing: adjustedLetterSpacing,
             }}

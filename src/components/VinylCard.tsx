@@ -342,13 +342,13 @@ export const VinylCard: React.FC<VinylCardProps> = ({
           >
             <KinsokuText
               as="div"
-              text={card.title.trim() || "Untitled Album"}
+              text={card.title.trim() ? card.title : "Untitled Album"}
               fontFamily={backFont}
               fontSizePx={16 * backScale}
               lineHeightPx={19 * backScale}
               fontWeight={700}
               letterSpacingEm={-0.015}
-              whiteSpace="normal"
+              whiteSpace="pre-wrap"
               align="left"
               explicitWidthPx={dims.widthPxPreview - 36}
               className="font-bold tracking-[-0.015em]"
@@ -622,13 +622,13 @@ export const VinylCard: React.FC<VinylCardProps> = ({
       >
         <KinsokuText
           as="h2"
-          text={card.title.trim() || "Untitled Album"}
+          text={card.title.trim() ? card.title : "Untitled Album"}
           fontFamily={getModuleFont("title")}
           fontSizePx={20 * titleScale}
           lineHeightPx={23 * titleScale}
           fontWeight={700}
           letterSpacingEm={-0.02}
-          whiteSpace="normal"
+          whiteSpace="pre-wrap"
           align={titleAlign}
           explicitWidthPx={lpContentW}
           className="font-bold tracking-[-0.02em]"
@@ -1350,13 +1350,13 @@ export const VinylCard: React.FC<VinylCardProps> = ({
             >
               <KinsokuText
                 as="div"
-                text={card.title.trim() || "Untitled Album"}
+                text={card.title.trim() ? card.title : "Untitled Album"}
                 fontFamily={backFont}
                 fontSizePx={12 * backScale}
                 lineHeightPx={14.5 * backScale}
                 fontWeight={700}
                 letterSpacingEm={-0.015}
-                whiteSpace="normal"
+                whiteSpace="pre-wrap"
                 align="left"
                 explicitWidthPx={dims.widthPxPreview - 24}
                 className="font-bold tracking-[-0.015em]"
@@ -1555,27 +1555,35 @@ export const VinylCard: React.FC<VinylCardProps> = ({
       >
         {compactSpine ? (
           <div
-            className="w-full max-w-full truncate font-bold tracking-[0.01em]"
+            className="w-full max-w-full truncate whitespace-pre font-bold tracking-[0.01em]"
             style={{
               fontSize: `${(isCompactCd ? 8 : 9.5) * spineScale}px`,
               lineHeight: `${(isCompactCd ? 10 : 12) * spineScale}px`,
               textAlign: spineAlign,
             }}
           >
-            {(card.title.trim() || (isCompactCd ? "CD Album" : "LP Album")) +
-              (subParts ? ` · ${subParts}` : "")}
+            {((card.title.trim()
+              ? card.title.replace(/[\r\n]+/g, " ")
+              : isCompactCd
+                ? "CD Album"
+                : "LP Album") +
+              (subParts ? ` · ${subParts}` : ""))}
           </div>
         ) : (
           <div className={`flex w-full max-w-full flex-col justify-center ${spineFlexItems}`}>
             <div
-              className="w-full truncate font-bold tracking-[-0.01em]"
+              className="w-full truncate whitespace-pre font-bold tracking-[-0.01em]"
               style={{
                 fontSize: `${(isCompactCd ? 9 : 11) * spineScale}px`,
                 lineHeight: `${(isCompactCd ? 11.5 : 14) * spineScale}px`,
                 textAlign: spineAlign,
               }}
             >
-              {card.title.trim() || (isCompactCd ? "CD Album" : "LP Album")}
+              {card.title.trim()
+                ? card.title.replace(/[\r\n]+/g, " ")
+                : isCompactCd
+                  ? "CD Album"
+                  : "LP Album"}
             </div>
             {subParts && (
               <div
@@ -2140,13 +2148,13 @@ export const VinylCard: React.FC<VinylCardProps> = ({
         >
           <KinsokuText
             as="h2"
-            text={card.title.trim() || "Untitled Album"}
+            text={card.title.trim() ? card.title : "Untitled Album"}
             fontFamily={getModuleFont("title")}
             fontSizePx={15 * titleScale}
             lineHeightPx={17.5 * titleScale}
             fontWeight={700}
             letterSpacingEm={-0.02}
-            whiteSpace="normal"
+            whiteSpace="pre-wrap"
             align={titleAlign}
             explicitWidthPx={cdContentW}
             className="font-bold tracking-[-0.02em]"

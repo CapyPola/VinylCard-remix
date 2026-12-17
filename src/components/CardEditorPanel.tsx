@@ -884,32 +884,30 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
         {renderSectionHeader("visual", "主视觉与标题")}
         <CollapsibleSection isOpen={!collapsed["visual"]}>
         <div className="space-y-3">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <label className="block">
-              <span className="mb-1 block text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
-                流派 / 风格
-              </span>
-              <input
-                type="text"
-                value={card.genre}
-                onChange={(e) => setField("genre", e.target.value)}
-                placeholder="Jazz / Bop"
-                className="am-glass-input h-9 w-full rounded-xl px-3.5 text-sm"
-              />
-            </label>
-            <label className="block">
-              <span className="mb-1 block text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
-                专辑名称
-              </span>
-              <input
-                type="text"
-                value={card.title}
-                onChange={(e) => setField("title", e.target.value)}
-                placeholder="Blowin' the Blues Away"
-                className="am-glass-input h-9 w-full rounded-xl px-3.5 text-sm"
-              />
-            </label>
-          </div>
+          <label className="block">
+            <span className="mb-1 block text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
+              流派 / 风格
+            </span>
+            <input
+              type="text"
+              value={card.genre}
+              onChange={(e) => setField("genre", e.target.value)}
+              placeholder="Jazz / Bop"
+              className="am-glass-input h-9 w-full rounded-xl px-3.5 text-sm"
+            />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
+              专辑名称
+            </span>
+            <GlassTextarea
+              rows={1}
+              value={card.title}
+              onChange={(e) => setField("title", e.target.value)}
+              placeholder="Blowin' the Blues Away（回车可换行）"
+              className="am-glass-input w-full rounded-xl px-3.5 py-[7px] pr-6 text-sm leading-5"
+            />
+          </label>
         </div>
         </CollapsibleSection>
       </div>

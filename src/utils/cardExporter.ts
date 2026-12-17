@@ -252,7 +252,7 @@ function renderBackSquareFace(
   const titleLineH = titleLineH1x * scale;
   const titleLines = measureCardLines({
     mCtx: ctx,
-    text: card.title.trim() || "Untitled Album",
+    text: card.title.trim() ? card.title : "Untitled Album",
     maxWidthScaled: contentW,
     scale,
     fontWeight: 700,
@@ -260,7 +260,7 @@ function renderBackSquareFace(
     lineHeight1x: titleLineH1x,
     fontFamily: backFont,
     letterSpacingEm: -0.015,
-    whiteSpace: "normal",
+    whiteSpace: "pre-wrap",
   });
   ctx.fillStyle = stock.inkHex;
   ctx.font = `700 ${titleSize}px ${backFont}`;
@@ -553,7 +553,7 @@ function renderFrontBodyFace(
   const titleLineH = titleLineH1x * scale;
   const titleLines = measureCardLines({
     mCtx,
-    text: card.title.trim() || "Untitled Album",
+    text: card.title.trim() ? card.title : "Untitled Album",
     maxWidthScaled: contentW,
     scale,
     fontWeight: 700,
@@ -561,7 +561,7 @@ function renderFrontBodyFace(
     lineHeight1x: titleLineH1x,
     fontFamily: titleFont,
     letterSpacingEm: -0.02,
-    whiteSpace: "normal",
+    whiteSpace: "pre-wrap",
   });
   const titleY = y;
   y += titleLines.length * titleLineH + 4 * scale;
@@ -1468,7 +1468,7 @@ function renderCdBackSquareFace(
   const titleLineH = titleLineH1x * scale;
   const titleLines = measureCardLines({
     mCtx: ctx,
-    text: card.title.trim() || "Untitled Album",
+    text: card.title.trim() ? card.title : "Untitled Album",
     maxWidthScaled: contentW,
     scale,
     fontWeight: 700,
@@ -1476,7 +1476,7 @@ function renderCdBackSquareFace(
     lineHeight1x: titleLineH1x,
     fontFamily: backFont,
     letterSpacingEm: -0.015,
-    whiteSpace: "normal",
+    whiteSpace: "pre-wrap",
   });
   ctx.fillStyle = stock.inkHex;
   ctx.font = `700 ${titleSize}px ${backFont}`;
@@ -1707,7 +1707,11 @@ function renderSpineFace(
     const cat = card.catalogNumber.trim();
     const artist = formatBackArtistDisplay(card.personnel);
     const subParts = [artist, cat].filter(Boolean).join(" · ");
-    const titleStr = card.title.trim() || (isCompactCd ? "CD Album" : "LP Album");
+    const titleStr = card.title.trim()
+      ? card.title.replace(/[\r\n]+/g, " ")
+      : isCompactCd
+        ? "CD Album"
+        : "LP Album";
 
     ctx.fillStyle = spineTextHex;
     ctx.textAlign = spineAlign;
@@ -1886,7 +1890,7 @@ function renderCdFrontBodyFace(
   const titleLineH = titleLineH1x * scale;
   const titleLines = measureCardLines({
     mCtx,
-    text: card.title.trim() || "Untitled Album",
+    text: card.title.trim() ? card.title : "Untitled Album",
     maxWidthScaled: contentW,
     scale,
     fontWeight: 700,
@@ -1894,7 +1898,7 @@ function renderCdFrontBodyFace(
     lineHeight1x: titleLineH1x,
     fontFamily: titleFont,
     letterSpacingEm: -0.02,
-    whiteSpace: "normal",
+    whiteSpace: "pre-wrap",
   });
   const titleY = y;
   y += titleLines.length * titleLineH + 3 * scale;
