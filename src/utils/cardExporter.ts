@@ -4,6 +4,7 @@ import {
   getEffectiveCardDimensions,
   groupTracksByVinylSide,
   isCdModuleVisible,
+  isCustomTextModuleId,
   isLpModuleVisible,
   normalizeCdModuleOrder,
   normalizeLpModuleOrder,
@@ -11,6 +12,7 @@ import {
   PRINT_SIZE_OPTIONS,
   resolveCoverArtCreditDisplay,
   resolveCoverRadiusPct,
+  resolveCustomTextModule,
   resolveEffectiveAwards,
   resolveEffectiveCharacteristics,
   resolveEffectiveEditionInfo,
@@ -1014,7 +1016,7 @@ function renderFrontBodyFace(
   );
   ctx.clip();
 
-  const orderedModules = normalizeLpModuleOrder(card.lpModuleOrder);
+  const orderedModules = normalizeLpModuleOrder(card.lpModuleOrder, card.customTextModules);
   const visibleModules = orderedModules.filter((modId) => isLpModuleVisible(card, modId));
   let curY = y;
 
@@ -1338,6 +1340,62 @@ function renderFrontBodyFace(
         if (rows > 0) {
           curY += rows * cellSize + Math.max(0, rows - 1) * gap;
         }
+        curY += 4 * scale;
+        break;
+      }
+      default: {
+        if (!isCustomTextModuleId(modId)) break;
+        const customMod = resolveCustomTextModule(card, modId);
+        if (!customMod) break;
+        const customTitle = customMod.title.trim();
+        const customBody = customMod.content.trim();
+        if (!customTitle && !customBody) break;
+
+        const customFont = resolveModuleFontFamily(card, modId);
+        const customScale = resolveModuleFontScale(card, modId);
+        const customAlign = resolveModuleTextAlign(card, modId);
+
+        curY += 4 * scale;
+        ctx.fillStyle = stock.inkHex;
+
+        if (customTitle) {
+          const subH = 12 * customScale * scale;
+          const subTotal = subH + (customBody ? 4 * scale : 0);
+          ctx.font = `700 ${9 * customScale * scale}px ${customFont}`;
+          setCtxLetterSpacing(ctx, 9 * customScale * 0.02 * scale);
+          drawHeadingText(ctx, customTitle, originX + padX, curY + subH / 2, contentW, customAlign);
+          setCtxLetterSpacing(ctx, 0);
+          curY += subTotal;
+        }
+
+        if (customBody) {
+          const customBodyFontSizePx = 8.2 * customScale * scale;
+          const customBodyLineH = 11.5 * customScale * scale;
+          const customLines = measureCardLines({
+            mCtx,
+            text: customBody,
+            maxWidthScaled: contentW,
+            scale,
+            fontWeight: 400,
+            fontSize1x: 8.2 * customScale,
+            lineHeight1x: 11.5 * customScale,
+            fontFamily: customFont,
+            whiteSpace: "pre-line",
+          });
+          ctx.font = `400 ${customBodyFontSizePx}px ${customFont}`;
+          curY = drawAlignedLinesBlock({
+            ctx,
+            lines: customLines,
+            x: originX + padX,
+            startY: curY,
+            lineHeightPx: customBodyLineH,
+            maxWidth: contentW,
+            scale,
+            fontSizePx: customBodyFontSizePx,
+            align: customAlign,
+          });
+        }
+
         curY += 4 * scale;
         break;
       }
@@ -2261,7 +2319,7 @@ function renderCdFrontBodyFace(
   );
   ctx.clip();
 
-  const orderedModules = normalizeCdModuleOrder(card.cdModuleOrder);
+  const orderedModules = normalizeCdModuleOrder(card.cdModuleOrder, card.customTextModules);
   const visibleModules = orderedModules.filter((modId) => isCdModuleVisible(card, modId));
 
   let curY = y;
@@ -2532,6 +2590,62 @@ function renderCdFrontBodyFace(
         if (rows > 0) {
           curY += rows * cellSize + Math.max(0, rows - 1) * gap;
         }
+        curY += 3 * scale;
+        break;
+      }
+      default: {
+        if (!isCustomTextModuleId(modId)) break;
+        const customMod = resolveCustomTextModule(card, modId);
+        if (!customMod) break;
+        const customTitle = customMod.title.trim();
+        const customBody = customMod.content.trim();
+        if (!customTitle && !customBody) break;
+
+        const customFont = resolveModuleFontFamily(card, modId);
+        const customScale = resolveModuleFontScale(card, modId);
+        const customAlign = resolveModuleTextAlign(card, modId);
+
+        curY += 3 * scale;
+        ctx.fillStyle = stock.inkHex;
+
+        if (customTitle) {
+          const subH = 10 * customScale * scale;
+          const subTotal = subH + (customBody ? 2.5 * scale : 0);
+          ctx.font = `700 ${7.5 * customScale * scale}px ${customFont}`;
+          setCtxLetterSpacing(ctx, 7.5 * customScale * 0.02 * scale);
+          drawHeadingText(ctx, customTitle, originX + padX, curY + subH / 2, contentW, customAlign);
+          setCtxLetterSpacing(ctx, 0);
+          curY += subTotal;
+        }
+
+        if (customBody) {
+          const customBodyFontSizePx = 7.2 * customScale * scale;
+          const customBodyLineH = 10 * customScale * scale;
+          const customLines = measureCardLines({
+            mCtx,
+            text: customBody,
+            maxWidthScaled: contentW,
+            scale,
+            fontWeight: 400,
+            fontSize1x: 7.2 * customScale,
+            lineHeight1x: 10 * customScale,
+            fontFamily: customFont,
+            whiteSpace: "pre-line",
+          });
+          ctx.font = `400 ${customBodyFontSizePx}px ${customFont}`;
+          curY = drawAlignedLinesBlock({
+            ctx,
+            lines: customLines,
+            x: originX + padX,
+            startY: curY,
+            lineHeightPx: customBodyLineH,
+            maxWidth: contentW,
+            scale,
+            fontSizePx: customBodyFontSizePx,
+            align: customAlign,
+          });
+        }
+
         curY += 3 * scale;
         break;
       }

@@ -27,15 +27,17 @@ import {
   BLANK_CARD,
   BLANK_CD_CARD,
   CARD_FONT_OPTIONS,
-  CARD_TEXT_MODULE_LABELS,
   clampLpSpineThicknessMm,
+  getCardTextModuleLabel,
   getEffectiveCardDimensions,
+  isCustomTextModuleId,
   MODULE_FONT_SIZE_OPTIONS,
   normalizeCdModuleOrder,
   normalizeLpModuleOrder,
   parseLegacyCoverArtCredit,
   resolveCoverRadiusPct,
   resolveCoverShadowStrength,
+  resolveCustomTextModule,
   resolveEffectiveAwards,
   resolveEffectiveCharacteristics,
   resolveEffectiveEditionInfo,
@@ -45,6 +47,7 @@ import {
   resolveShowSpineText,
   resolveSpineDisplayMode,
   resolveSpineTextColor,
+  sanitizeCustomTextModules,
   stripCardForCommunity,
   supportsModuleTextAlign,
   type CardFontPresetId,
@@ -232,12 +235,18 @@ function normalizeCard(c: VinylCardData): VinylCardData {
     showCdCover: c.showCdCover ?? true,
     showLpCover: c.showLpCover ?? true,
     coverRadius: resolveCoverRadiusPct(c),
-    cdModuleOrder: normalizeCdModuleOrder(c.cdModuleOrder),
-    cdHiddenModules: Array.isArray(c.cdHiddenModules) ? c.cdHiddenModules : [],
-    cdMoreAlbums: Array.isArray(c.cdMoreAlbums) ? c.cdMoreAlbums : [],
-    lpModuleOrder: normalizeLpModuleOrder(c.lpModuleOrder),
-    lpHiddenModules: Array.isArray(c.lpHiddenModules) ? c.lpHiddenModules : [],
-    lpMoreAlbums: Array.isArray(c.lpMoreAlbums) ? c.lpMoreAlbums : [],
+    ...((): Partial<VinylCardData> => {
+      const customTextModules = sanitizeCustomTextModules(c.customTextModules);
+      return {
+        customTextModules,
+        cdModuleOrder: normalizeCdModuleOrder(c.cdModuleOrder, customTextModules),
+        cdHiddenModules: Array.isArray(c.cdHiddenModules) ? c.cdHiddenModules : [],
+        cdMoreAlbums: Array.isArray(c.cdMoreAlbums) ? c.cdMoreAlbums : [],
+        lpModuleOrder: normalizeLpModuleOrder(c.lpModuleOrder, customTextModules),
+        lpHiddenModules: Array.isArray(c.lpHiddenModules) ? c.lpHiddenModules : [],
+        lpMoreAlbums: Array.isArray(c.lpMoreAlbums) ? c.lpMoreAlbums : [],
+      };
+    })(),
     moreAlbumsRadius: resolveMoreAlbumsRadiusPct(c),
     moduleFonts: c.moduleFonts ?? {},
     moduleFontSizes: c.moduleFontSizes ?? {},
@@ -638,6 +647,16 @@ export default function App() {
       }
     };
   }, []);
+
+  useEffect(() => {
+    if (
+      selectedModule &&
+      isCustomTextModuleId(selectedModule) &&
+      !resolveCustomTextModule(card, selectedModule)
+    ) {
+      setSelectedModule(null);
+    }
+  }, [card, selectedModule]);
 
   const handleModuleFontChange = (
     moduleId: CardTextModuleId,
@@ -2793,7 +2812,7 @@ export default function App() {
                       >
                         <div className="flex w-full min-w-0 flex-col items-start gap-1.5 pb-0.5 sm:pb-0">
                           <span className="h-5 text-xs leading-5 font-medium text-[#3A3A3C] whitespace-nowrap dark:text-[#D1D1D6]">
-                            已选「{CARD_TEXT_MODULE_LABELS[selectedModule]}」
+                            已选「{getCardTextModuleLabel(card, selectedModule)}」
                           </span>
                           <div className="flex w-full min-w-0 flex-wrap items-center gap-2">
                             <AppleGlassSelect<CardFontPresetId>

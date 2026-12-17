@@ -7,12 +7,14 @@ import {
   getEffectiveCardDimensions,
   groupTracksByVinylSide,
   isCdModuleVisible,
+  isCustomTextModuleId,
   isLpModuleVisible,
   normalizeCdModuleOrder,
   normalizeLpModuleOrder,
   PAPER_STOCK_OPTIONS,
   resolveCoverArtCreditDisplay,
   resolveCoverRadiusPct,
+  resolveCustomTextModule,
   resolveEffectiveAwards,
   resolveEffectiveCharacteristics,
   resolveEffectiveEditionInfo,
@@ -154,9 +156,9 @@ export const VinylCard: React.FC<VinylCardProps> = ({
   const coverRadiusPct = resolveCoverRadiusPct(card);
   const cdMoreAlbums = (card.cdMoreAlbums ?? []).filter((u) => u.trim().length > 0);
   const lpMoreAlbums = (card.lpMoreAlbums ?? []).filter((u) => u.trim().length > 0);
-  const cdModules = normalizeCdModuleOrder(card.cdModuleOrder);
+  const cdModules = normalizeCdModuleOrder(card.cdModuleOrder, card.customTextModules);
   const visibleCdModules = cdModules.filter((modId) => isCdModuleVisible(card, modId));
-  const lpModules = normalizeLpModuleOrder(card.lpModuleOrder);
+  const lpModules = normalizeLpModuleOrder(card.lpModuleOrder, card.customTextModules);
   const visibleLpModules = lpModules.filter((modId) => isLpModuleVisible(card, modId));
 
   const [autoBarColor, setAutoBarColor] = useState<string>(() =>
@@ -1200,8 +1202,60 @@ export const VinylCard: React.FC<VinylCardProps> = ({
                   </div>
                 );
               }
-              default:
-                return null;
+              default: {
+                if (!isCustomTextModuleId(modId)) return null;
+                const customMod = resolveCustomTextModule(card, modId);
+                if (!customMod) return null;
+                const customTitle = customMod.title.trim();
+                const customBody = customMod.content.trim();
+                if (!customTitle && !customBody) return null;
+                const customScale = getModuleScale(modId);
+                const customAlign = getModuleAlign(modId);
+                const customFont = getModuleFont(modId);
+                const customProps = getModuleInteractiveProps(modId);
+                return (
+                  <div key={modId}>
+                    <div
+                      {...customProps}
+                      className={`py-[4px] ${customProps.className ?? ""}`}
+                      style={{ fontFamily: customFont }}
+                    >
+                      {customTitle && (
+                        <div
+                          className={`${customBody ? "mb-[4px] " : ""}font-bold tracking-[0.02em]`}
+                          style={{
+                            color: stock.inkHex,
+                            fontSize: `${9 * customScale}px`,
+                            lineHeight: `${12 * customScale}px`,
+                            textAlign: resolveHeadingAlign(customAlign),
+                          }}
+                        >
+                          {customTitle}
+                        </div>
+                      )}
+                      {customBody && (
+                        <KinsokuText
+                          as="p"
+                          text={customBody}
+                          fontFamily={customFont}
+                          fontSizePx={8.2 * customScale}
+                          lineHeightPx={11.5 * customScale}
+                          fontWeight={400}
+                          whiteSpace="pre-line"
+                          align={customAlign}
+                          explicitWidthPx={lpContentW}
+                          style={{
+                            color: stock.inkHex,
+                            fontSize: `${8.2 * customScale}px`,
+                            lineHeight: `${11.5 * customScale}px`,
+                          }}
+                        />
+                      )}
+                    </div>
+                    {dividerEl}
+                  </div>
+                );
+              }
             }
           };
 
@@ -1949,8 +2003,60 @@ export const VinylCard: React.FC<VinylCardProps> = ({
             </div>
           );
         }
-        default:
-          return null;
+        default: {
+          if (!isCustomTextModuleId(modId)) return null;
+          const customMod = resolveCustomTextModule(card, modId);
+          if (!customMod) return null;
+          const customTitle = customMod.title.trim();
+          const customBody = customMod.content.trim();
+          if (!customTitle && !customBody) return null;
+          const customScale = getModuleScale(modId);
+          const customAlign = getModuleAlign(modId);
+          const customFont = getModuleFont(modId);
+          const customProps = getModuleInteractiveProps(modId);
+          return (
+            <div key={modId}>
+              <div
+                {...customProps}
+                className={`py-[3px] ${customProps.className ?? ""}`}
+                style={{ fontFamily: customFont }}
+              >
+                {customTitle && (
+                  <div
+                    className={`${customBody ? "mb-[2.5px] " : ""}font-bold tracking-[0.02em]`}
+                    style={{
+                      color: stock.inkHex,
+                      fontSize: `${7.5 * customScale}px`,
+                      lineHeight: `${10 * customScale}px`,
+                      textAlign: resolveHeadingAlign(customAlign),
+                    }}
+                  >
+                    {customTitle}
+                  </div>
+                )}
+                {customBody && (
+                  <KinsokuText
+                    as="p"
+                    text={customBody}
+                    fontFamily={customFont}
+                    fontSizePx={7.2 * customScale}
+                    lineHeightPx={10 * customScale}
+                    fontWeight={400}
+                    whiteSpace="pre-line"
+                    align={customAlign}
+                    explicitWidthPx={cdContentW}
+                    style={{
+                      color: stock.inkHex,
+                      fontSize: `${7.2 * customScale}px`,
+                      lineHeight: `${10 * customScale}px`,
+                    }}
+                  />
+                )}
+              </div>
+              {dividerEl}
+            </div>
+          );
+        }
       }
     };
 

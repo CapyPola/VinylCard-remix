@@ -48,7 +48,9 @@ export const MODULE_FONT_SIZE_OPTIONS: Array<{
   { value: 200, label: "24px" },
 ];
 
-export type CardTextModuleId =
+export type CustomTextModuleId = `custom:${string}`;
+
+export type BuiltinCardTextModuleId =
   | "genre"
   | "title"
   | "personnel"
@@ -62,6 +64,18 @@ export type CardTextModuleId =
   | "backPurchase"
   | "moreAlbums"
   | "spine";
+
+export type CardTextModuleId = BuiltinCardTextModuleId | CustomTextModuleId;
+
+export interface CustomTextModule {
+  id: CustomTextModuleId;
+  title: string;
+  content: string;
+}
+
+export function isCustomTextModuleId(modId: string): modId is CustomTextModuleId {
+  return typeof modId === "string" && modId.startsWith("custom:");
+}
 
 export type CardFontPresetId =
   | "default"
@@ -88,7 +102,7 @@ export type CardFontPresetId =
   | "en-helvetica"
   | "mono";
 
-export const CARD_TEXT_MODULE_LABELS: Record<CardTextModuleId, string> = {
+export const CARD_TEXT_MODULE_LABELS: Record<BuiltinCardTextModuleId, string> = {
   genre: "顶部流派",
   title: "专辑标题",
   personnel: "艺人 / 阵容",
@@ -103,6 +117,49 @@ export const CARD_TEXT_MODULE_LABELS: Record<CardTextModuleId, string> = {
   moreAlbums: "更多专辑矩阵",
   spine: "顶脊文字",
 };
+
+export function sanitizeCustomTextModules(raw: unknown): CustomTextModule[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const result: CustomTextModule[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const obj = item as Record<string, unknown>;
+    const rawId = typeof obj.id === "string" ? obj.id.trim() : "";
+    if (!rawId) continue;
+    const id: CustomTextModuleId = isCustomTextModuleId(rawId)
+      ? rawId
+      : `custom:${rawId}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    result.push({
+      id,
+      title: typeof obj.title === "string" ? obj.title : "",
+      content: typeof obj.content === "string" ? obj.content : "",
+    });
+  }
+  return result;
+}
+
+export function resolveCustomTextModule(
+  card: Pick<VinylCardData, "customTextModules">,
+  modId: CardTextModuleId
+): CustomTextModule | undefined {
+  if (!isCustomTextModuleId(modId)) return undefined;
+  return (card.customTextModules ?? []).find((m) => m.id === modId);
+}
+
+export function getCardTextModuleLabel(
+  card: Pick<VinylCardData, "customTextModules">,
+  modId: CardTextModuleId
+): string {
+  if (isCustomTextModuleId(modId)) {
+    const found = resolveCustomTextModule(card, modId);
+    const title = (found?.title ?? "").trim();
+    return title || "自定义文本模块";
+  }
+  return CARD_TEXT_MODULE_LABELS[modId] ?? modId;
+}
 
 export const CARD_FONT_OPTIONS: Array<{
   value: CardFontPresetId;
@@ -486,6 +543,7 @@ export interface VinylCardData {
   lpHiddenModules?: CardTextModuleId[];
   lpMoreAlbums?: string[];
   moreAlbumsRadius?: number;
+  customTextModules?: CustomTextModule[];
   coverShadow: number | CoverShadowStyle;
   showCropMarks: boolean;
   communitySourceId?: string;
@@ -557,12 +615,22 @@ export const DEFAULT_CD_MODULE_ORDER: CardTextModuleId[] = [
   "moreAlbums",
 ];
 
-export function normalizeCdModuleOrder(order?: CardTextModuleId[]): CardTextModuleId[] {
-  const validSet = new Set<CardTextModuleId>(DEFAULT_CD_MODULE_ORDER);
+export function normalizeCdModuleOrder(
+  order?: CardTextModuleId[],
+  customModules?: CustomTextModule[]
+): CardTextModuleId[] {
+  const validBuiltins = new Set<CardTextModuleId>(DEFAULT_CD_MODULE_ORDER);
+  const customIds = Array.isArray(customModules)
+    ? customModules.map((m) => m.id)
+    : undefined;
+  const validCustomSet = customIds ? new Set<CardTextModuleId>(customIds) : null;
   const result: CardTextModuleId[] = [];
   if (Array.isArray(order)) {
     for (const id of order) {
-      if (validSet.has(id) && !result.includes(id)) {
+      const isValidCustom = isCustomTextModuleId(id)
+        ? validCustomSet === null || validCustomSet.has(id)
+        : false;
+      if ((validBuiltins.has(id) || isValidCustom) && !result.includes(id)) {
         result.push(id);
       }
     }
@@ -573,6 +641,13 @@ export function normalizeCdModuleOrder(order?: CardTextModuleId[]): CardTextModu
         result.splice(result.indexOf("moreAlbums"), 0, id);
       } else {
         result.push(id);
+      }
+    }
+  }
+  if (customIds) {
+    for (const cid of customIds) {
+      if (!result.includes(cid)) {
+        result.push(cid);
       }
     }
   }
@@ -594,9 +669,17 @@ export function cdModuleHasContent(
     | "coverArtNote"
     | "cdMoreAlbums"
     | "communityFieldSelections"
+    | "customTextModules"
   >,
   modId: CardTextModuleId
 ): boolean {
+  if (isCustomTextModuleId(modId)) {
+    const customMod = resolveCustomTextModule(card, modId);
+    return Boolean(
+      customMod &&
+        (customMod.title.trim().length > 0 || customMod.content.trim().length > 0)
+    );
+  }
   switch (modId) {
     case "tagline":
       return resolveEffectiveTagline(card).length > 0;
@@ -635,6 +718,7 @@ export function isCdModuleVisible(
     | "cdMoreAlbums"
     | "cdHiddenModules"
     | "communityFieldSelections"
+    | "customTextModules"
   >,
   modId: CardTextModuleId
 ): boolean {
@@ -652,12 +736,22 @@ export const DEFAULT_LP_MODULE_ORDER: CardTextModuleId[] = [
   "moreAlbums",
 ];
 
-export function normalizeLpModuleOrder(order?: CardTextModuleId[]): CardTextModuleId[] {
-  const validSet = new Set<CardTextModuleId>(DEFAULT_LP_MODULE_ORDER);
+export function normalizeLpModuleOrder(
+  order?: CardTextModuleId[],
+  customModules?: CustomTextModule[]
+): CardTextModuleId[] {
+  const validBuiltins = new Set<CardTextModuleId>(DEFAULT_LP_MODULE_ORDER);
+  const customIds = Array.isArray(customModules)
+    ? customModules.map((m) => m.id)
+    : undefined;
+  const validCustomSet = customIds ? new Set<CardTextModuleId>(customIds) : null;
   const result: CardTextModuleId[] = [];
   if (Array.isArray(order)) {
     for (const id of order) {
-      if (validSet.has(id) && !result.includes(id)) {
+      const isValidCustom = isCustomTextModuleId(id)
+        ? validCustomSet === null || validCustomSet.has(id)
+        : false;
+      if ((validBuiltins.has(id) || isValidCustom) && !result.includes(id)) {
         result.push(id);
       }
     }
@@ -665,6 +759,13 @@ export function normalizeLpModuleOrder(order?: CardTextModuleId[]): CardTextModu
   for (const id of DEFAULT_LP_MODULE_ORDER) {
     if (!result.includes(id)) {
       result.push(id);
+    }
+  }
+  if (customIds) {
+    for (const cid of customIds) {
+      if (!result.includes(cid)) {
+        result.push(cid);
+      }
     }
   }
   return result;
@@ -685,9 +786,17 @@ export function lpModuleHasContent(
     | "coverArtNote"
     | "lpMoreAlbums"
     | "communityFieldSelections"
+    | "customTextModules"
   >,
   modId: CardTextModuleId
 ): boolean {
+  if (isCustomTextModuleId(modId)) {
+    const customMod = resolveCustomTextModule(card, modId);
+    return Boolean(
+      customMod &&
+        (customMod.title.trim().length > 0 || customMod.content.trim().length > 0)
+    );
+  }
   switch (modId) {
     case "tagline":
       return resolveEffectiveTagline(card).length > 0;
@@ -726,6 +835,7 @@ export function isLpModuleVisible(
     | "lpMoreAlbums"
     | "lpHiddenModules"
     | "communityFieldSelections"
+    | "customTextModules"
   >,
   modId: CardTextModuleId
 ): boolean {
@@ -1322,6 +1432,7 @@ export const BLANK_CARD: VinylCardData = {
   lpModuleOrder: [...DEFAULT_LP_MODULE_ORDER],
   lpHiddenModules: [],
   lpMoreAlbums: [],
+  customTextModules: [],
   moreAlbumsRadius: DEFAULT_MORE_ALBUMS_RADIUS_PCT,
   coverShadow: 0,
   showCropMarks: false,
@@ -1380,15 +1491,29 @@ export const BLANK_CD_CARD: VinylCardData = {
   ],
   cdHiddenModules: [],
   cdMoreAlbums: [],
+  customTextModules: [],
   moreAlbumsRadius: DEFAULT_MORE_ALBUMS_RADIUS_PCT,
   coverShadow: 0,
   showCropMarks: false,
   updatedAt: Date.now(),
 };
 
+function filterOutCustomRecordKeys<T>(
+  record?: Partial<Record<CardTextModuleId, T>>
+): Partial<Record<CardTextModuleId, T>> | undefined {
+  if (!record || typeof record !== "object") return record;
+  const cleaned: Partial<Record<CardTextModuleId, T>> = {};
+  for (const [k, v] of Object.entries(record)) {
+    if (!isCustomTextModuleId(k)) {
+      cleaned[k as BuiltinCardTextModuleId] = v as T;
+    }
+  }
+  return cleaned;
+}
+
 /**
- * Strips per-user private fields (purchase details & condition grade) and
- * heavy image arrays (more albums) before storing or displaying a card in
+ * Strips per-user private fields (purchase details, condition grade & custom text modules)
+ * and heavy image arrays (more albums) before storing or displaying a card in
  * the shared community gallery or moderation queue.
  */
 export function stripCardForCommunity(card: VinylCardData): VinylCardData {
@@ -1400,6 +1525,22 @@ export function stripCardForCommunity(card: VinylCardData): VinylCardData {
     recordGrade: "",
     cdMoreAlbums: [],
     lpMoreAlbums: [],
+    customTextModules: undefined,
+    cdModuleOrder: card.cdModuleOrder
+      ? card.cdModuleOrder.filter((id) => !isCustomTextModuleId(id))
+      : card.cdModuleOrder,
+    lpModuleOrder: card.lpModuleOrder
+      ? card.lpModuleOrder.filter((id) => !isCustomTextModuleId(id))
+      : card.lpModuleOrder,
+    cdHiddenModules: card.cdHiddenModules
+      ? card.cdHiddenModules.filter((id) => !isCustomTextModuleId(id))
+      : card.cdHiddenModules,
+    lpHiddenModules: card.lpHiddenModules
+      ? card.lpHiddenModules.filter((id) => !isCustomTextModuleId(id))
+      : card.lpHiddenModules,
+    moduleFonts: filterOutCustomRecordKeys(card.moduleFonts),
+    moduleFontSizes: filterOutCustomRecordKeys(card.moduleFontSizes),
+    moduleTextAligns: filterOutCustomRecordKeys(card.moduleTextAligns),
     communityFieldSelections: undefined,
     communitySourceId: undefined,
   };

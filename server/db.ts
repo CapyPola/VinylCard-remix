@@ -276,6 +276,22 @@ export function hashSessionToken(token: string): string {
   return crypto.createHash("sha256").update(token).digest("hex");
 }
 
+function filterNonCustomModuleIdsServer(raw: unknown): unknown {
+  if (!Array.isArray(raw)) return raw;
+  return raw.filter((id) => typeof id !== "string" || !id.startsWith("custom:"));
+}
+
+function filterNonCustomModuleMapServer(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!k.startsWith("custom:")) {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
 export function sanitizeCardForCommunityServer(
   rawCard: Record<string, unknown>
 ): Record<string, unknown> {
@@ -287,6 +303,14 @@ export function sanitizeCardForCommunityServer(
     recordGrade: "",
     cdMoreAlbums: [],
     lpMoreAlbums: [],
+    customTextModules: undefined,
+    cdModuleOrder: filterNonCustomModuleIdsServer(rawCard.cdModuleOrder),
+    lpModuleOrder: filterNonCustomModuleIdsServer(rawCard.lpModuleOrder),
+    cdHiddenModules: filterNonCustomModuleIdsServer(rawCard.cdHiddenModules),
+    lpHiddenModules: filterNonCustomModuleIdsServer(rawCard.lpHiddenModules),
+    moduleFonts: filterNonCustomModuleMapServer(rawCard.moduleFonts),
+    moduleFontSizes: filterNonCustomModuleMapServer(rawCard.moduleFontSizes),
+    moduleTextAligns: filterNonCustomModuleMapServer(rawCard.moduleTextAligns),
     communityFieldSelections: undefined,
     communitySourceId: undefined,
   };

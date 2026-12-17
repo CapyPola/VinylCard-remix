@@ -11,7 +11,9 @@ import {
   clampCustomCardDimensions,
   DEFAULT_MORE_ALBUMS_RADIUS_PCT,
   formatCoverArtCreditParts,
+  getCardTextModuleLabel,
   getEffectiveCardDimensions,
+  isCustomTextModuleId,
   LP_CUSTOM_SIZE_BOUNDS,
   LP_RECORD_GRADE_OPTIONS,
   LP_SPINE_PRESETS,
@@ -34,9 +36,10 @@ import {
   resolveShowSpineText,
   resolveSpineDisplayMode,
   resolveSpineTextColor,
-  CARD_TEXT_MODULE_LABELS,
   type CardTextModuleId,
   type CdPrintSize,
+  type CustomTextModule,
+  type CustomTextModuleId,
   type LpTrackDisplayMode,
   type PaperStock,
   type PrintSize,
@@ -592,8 +595,8 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
   const spineTextColor = resolveSpineTextColor(card);
 
   const activeModules: CardTextModuleId[] = isCd
-    ? normalizeCdModuleOrder(card.cdModuleOrder)
-    : normalizeLpModuleOrder(card.lpModuleOrder);
+    ? normalizeCdModuleOrder(card.cdModuleOrder, card.customTextModules)
+    : normalizeLpModuleOrder(card.lpModuleOrder, card.customTextModules);
   const hiddenActiveModules = isCd
     ? card.cdHiddenModules ?? []
     : card.lpHiddenModules ?? [];
@@ -612,6 +615,74 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
       return {
         ...prev,
         [hiddenKey]: nextHidden,
+        updatedAt: Date.now(),
+      };
+    });
+  };
+
+  const customTextModules = card.customTextModules ?? [];
+
+  const addCustomTextModule = () => {
+    const newId: CustomTextModuleId = `custom:${Date.now().toString(36)}-${Math.random()
+      .toString(36)
+      .slice(2, 6)}`;
+    onChange((prev) => {
+      const nextCustom: CustomTextModule[] = [
+        ...(prev.customTextModules ?? []),
+        { id: newId, title: "", content: "" },
+      ];
+      return {
+        ...prev,
+        customTextModules: nextCustom,
+        lpModuleOrder: normalizeLpModuleOrder(prev.lpModuleOrder, nextCustom),
+        cdModuleOrder: normalizeCdModuleOrder(prev.cdModuleOrder, nextCustom),
+        updatedAt: Date.now(),
+      };
+    });
+  };
+
+  const updateCustomTextModule = (
+    targetId: CustomTextModuleId,
+    patch: Partial<Pick<CustomTextModule, "title" | "content">>
+  ) => {
+    onChange((prev) => ({
+      ...prev,
+      customTextModules: (prev.customTextModules ?? []).map((m) =>
+        m.id === targetId ? { ...m, ...patch } : m
+      ),
+      updatedAt: Date.now(),
+    }));
+  };
+
+  const removeCustomTextModule = (targetId: CustomTextModuleId) => {
+    onChange((prev) => {
+      const nextCustom = (prev.customTextModules ?? []).filter(
+        (m) => m.id !== targetId
+      );
+      const omitKey = <T,>(
+        map?: Partial<Record<CardTextModuleId, T>>
+      ): Partial<Record<CardTextModuleId, T>> | undefined => {
+        if (!map) return map;
+        const copy = { ...map };
+        delete copy[targetId];
+        return copy;
+      };
+      return {
+        ...prev,
+        customTextModules: nextCustom,
+        lpModuleOrder: normalizeLpModuleOrder(
+          (prev.lpModuleOrder ?? []).filter((id) => id !== targetId),
+          nextCustom
+        ),
+        cdModuleOrder: normalizeCdModuleOrder(
+          (prev.cdModuleOrder ?? []).filter((id) => id !== targetId),
+          nextCustom
+        ),
+        lpHiddenModules: (prev.lpHiddenModules ?? []).filter((id) => id !== targetId),
+        cdHiddenModules: (prev.cdHiddenModules ?? []).filter((id) => id !== targetId),
+        moduleFonts: omitKey(prev.moduleFonts),
+        moduleFontSizes: omitKey(prev.moduleFontSizes),
+        moduleTextAligns: omitKey(prev.moduleTextAligns),
         updatedAt: Date.now(),
       };
     });
@@ -919,18 +990,30 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
             文字模块显示顺序（直接上下拖拽行进行排序）
           </div>
           <FluidModuleOrderList
-            items={activeModules.map((modId) => {
-              const hasContent = checkModuleHasContent(modId);
-              return {
-                id: modId,
-                label: CARD_TEXT_MODULE_LABELS[modId] ?? modId,
-                hasContent,
-                isVisible: hasContent && !hiddenActiveModules.includes(modId),
-              };
-            })}
-            onReorder={(next) =>
-              setField(isCd ? "cdModuleOrder" : "lpModuleOrder", next)
-            }
+            items={activeModules
+              .filter(
+                (modId) =>
+                  !isCustomTextModuleId(modId) || checkModuleHasContent(modId)
+              )
+              .map((modId) => {
+                const hasContent = checkModuleHasContent(modId);
+                return {
+                  id: modId,
+                  label: getCardTextModuleLabel(card, modId),
+                  hasContent,
+                  isVisible: hasContent && !hiddenActiveModules.includes(modId),
+                };
+              })}
+            onReorder={(next) => {
+              const hiddenEmptyCustom = activeModules.filter(
+                (modId) =>
+                  isCustomTextModuleId(modId) && !checkModuleHasContent(modId)
+              );
+              setField(isCd ? "cdModuleOrder" : "lpModuleOrder", [
+                ...next,
+                ...hiddenEmptyCustom,
+              ]);
+            }}
             onToggleVisibility={toggleModuleVisibility}
           />
         </div>
@@ -1564,6 +1647,91 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
             />
           </label>
         </div>
+        </CollapsibleSection>
+      </div>
+
+      {/* 8.5 Custom Text Modules (Private: local & personal cloud only, never uploaded to community) */}
+      <div className="border-t border-black/[0.06] dark:border-white/[0.08]">
+        {renderSectionHeader(
+          "customModules",
+          "自定义文本模块",
+          customTextModules.length > 0
+            ? `已添加 ${customTextModules.length} 个`
+            : "不上传社区"
+        )}
+        <CollapsibleSection isOpen={!collapsed["customModules"]}>
+          <div className="space-y-3">
+            {customTextModules.length > 0 && (
+              <div className="space-y-3.5">
+                {customTextModules.map((mod, idx) => {
+                  const displayTitle = mod.title.trim() || `自定义模块 ${idx + 1}`;
+                  return (
+                    <div
+                      key={mod.id}
+                      className={
+                        idx > 0
+                          ? "space-y-2.5 border-t border-black/[0.06] pt-3.5 dark:border-white/[0.08]"
+                          : "space-y-2.5"
+                      }
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
+                          模块标题（#{idx + 1}）
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => removeCustomTextModule(mod.id)}
+                          aria-label={`删除 ${displayTitle}`}
+                          title="删除此自定义模块"
+                          className="am-glass-btn flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[#FF3B30] hover:bg-[#FF3B30]/10"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+
+                      <input
+                        type="text"
+                        value={mod.title}
+                        onChange={(e) =>
+                          updateCustomTextModule(mod.id, { title: e.target.value })
+                        }
+                        placeholder="例如：私藏听感笔记 / 购买回忆 / 专辑背景补充"
+                        className="am-glass-input h-9 w-full rounded-xl px-3 text-xs"
+                      />
+
+                      <label className="block">
+                        <span className="mb-1 block text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
+                          模块内容
+                        </span>
+                        <GlassTextarea
+                          rows={3}
+                          value={mod.content}
+                          onChange={(e) =>
+                            updateCustomTextModule(mod.id, { content: e.target.value })
+                          }
+                          placeholder="输入想要展示在卡片正文中的自定义文字，支持多行分段..."
+                          className="am-glass-input w-full rounded-xl px-3.5 py-2 text-xs"
+                        />
+                      </label>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={addCustomTextModule}
+              className="am-glass-btn inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-xl px-3.5 text-xs font-medium text-[#1D1D1F] dark:text-[#F5F5F7]"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>添加自定义文本模块</span>
+            </button>
+
+            <p className="text-[11px] leading-relaxed text-[#6E6E73] dark:text-[#98989D]">
+              可添加多个自定义模块，填写标题与内容后会自动加入卡片并显示在「文字模块排序」中。此类模块仅保存在本地及您的个人「我的制作」数据中，不会上传至社区。
+            </p>
+          </div>
         </CollapsibleSection>
       </div>
 

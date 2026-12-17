@@ -9,6 +9,7 @@ import {
   resolveShowSpineText,
   resolveSpineDisplayMode,
   resolveSpineTextColor,
+  sanitizeCustomTextModules,
   type CardTextAlign,
   type CardTextModuleId,
   type VinylCardData,
@@ -225,16 +226,28 @@ function sanitizeImportedCard(raw: Partial<VinylCardData>): VinylCardData {
     showCdCover: raw.showCdCover ?? true,
     showLpCover: raw.showLpCover ?? true,
     coverRadius: resolveCoverRadiusPct(raw),
-    cdModuleOrder: normalizeCdModuleOrder(raw.cdModuleOrder as CardTextModuleId[] | undefined),
-    cdHiddenModules: Array.isArray(raw.cdHiddenModules)
-      ? (raw.cdHiddenModules as CardTextModuleId[])
-      : [],
-    cdMoreAlbums: Array.isArray(raw.cdMoreAlbums) ? raw.cdMoreAlbums.map(String) : [],
-    lpModuleOrder: normalizeLpModuleOrder(raw.lpModuleOrder as CardTextModuleId[] | undefined),
-    lpHiddenModules: Array.isArray(raw.lpHiddenModules)
-      ? (raw.lpHiddenModules as CardTextModuleId[])
-      : [],
-    lpMoreAlbums: Array.isArray(raw.lpMoreAlbums) ? raw.lpMoreAlbums.map(String) : [],
+    ...((): Partial<VinylCardData> => {
+      const customTextModules = sanitizeCustomTextModules(raw.customTextModules);
+      return {
+        customTextModules,
+        cdModuleOrder: normalizeCdModuleOrder(
+          raw.cdModuleOrder as CardTextModuleId[] | undefined,
+          customTextModules
+        ),
+        cdHiddenModules: Array.isArray(raw.cdHiddenModules)
+          ? (raw.cdHiddenModules as CardTextModuleId[])
+          : [],
+        cdMoreAlbums: Array.isArray(raw.cdMoreAlbums) ? raw.cdMoreAlbums.map(String) : [],
+        lpModuleOrder: normalizeLpModuleOrder(
+          raw.lpModuleOrder as CardTextModuleId[] | undefined,
+          customTextModules
+        ),
+        lpHiddenModules: Array.isArray(raw.lpHiddenModules)
+          ? (raw.lpHiddenModules as CardTextModuleId[])
+          : [],
+        lpMoreAlbums: Array.isArray(raw.lpMoreAlbums) ? raw.lpMoreAlbums.map(String) : [],
+      };
+    })(),
     moreAlbumsRadius: resolveMoreAlbumsRadiusPct(raw),
     moduleFonts:
       raw.moduleFonts && typeof raw.moduleFonts === "object"
