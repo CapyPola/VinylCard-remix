@@ -1768,17 +1768,137 @@ async function startServer() {
         }
       }
 
+      // OpenAI /v1/responses fallback (required by Codex-backed relays such as HiKaRi GPT-不降智 where wire_api = "responses")
+      if (
+        !rawContent &&
+        !dsResp.ok &&
+        dsResp.status !== 401 &&
+        dsResp.status !== 403 &&
+        !/gemini/i.test(model) &&
+        !apiBase.includes("api.deepseek.com")
+      ) {
+        const extractResponsesText = (obj: unknown): string => {
+          if (!obj || typeof obj !== "object") return "";
+          const r = obj as {
+            output_text?: string;
+            output?: Array<{
+              type?: string;
+              content?: Array<{ type?: string; text?: string }>;
+            }>;
+          };
+          if (typeof r.output_text === "string" && r.output_text.trim()) {
+            return r.output_text.trim();
+          }
+          if (Array.isArray(r.output)) {
+            const chunks: string[] = [];
+            for (const item of r.output) {
+              if (Array.isArray(item.content)) {
+                for (const c of item.content) {
+                  if (typeof c.text === "string" && c.text) chunks.push(c.text);
+                }
+              }
+            }
+            return chunks.join("").trim();
+          }
+          return "";
+        };
+
+        const callResponsesApi = async (withImage: boolean, withExtras: boolean) => {
+          const inputContent: Array<Record<string, unknown>> = [
+            { type: "input_text", text: userPrompt },
+          ];
+          if (withImage && coverDataUrl) {
+            inputContent.push({ type: "input_image", image_url: coverDataUrl });
+          }
+          const payload: Record<string, unknown> = {
+            model,
+            instructions: systemPrompt,
+            input: withImage
+              ? [{ role: "user", content: inputContent }]
+              : [{ role: "user", content: [{ type: "input_text", text: userPrompt }] }],
+            ...(withExtras ? { temperature: 0, max_output_tokens: 4096 } : {}),
+          };
+          return fetchAiWithRetry(`${apiBase}/responses`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${apiKey}`,
+            },
+            body: JSON.stringify(payload),
+          });
+        };
+
+        let rResp = await callResponsesApi(Boolean(coverDataUrl), true);
+        if (!rResp.ok && (rResp.status === 400 || rResp.status === 415 || rResp.status === 422)) {
+          rResp = await callResponsesApi(false, false);
+        }
+
+        if (rResp.ok) {
+          const rBodyText = await rResp.text();
+          const trimmedBody = rBodyText.trim();
+          if (trimmedBody.startsWith("{")) {
+            try {
+              rawContent = extractResponsesText(JSON.parse(trimmedBody));
+            } catch {
+              rawContent = "";
+            }
+          } else if (trimmedBody.includes("data:")) {
+            // Handle SSE stream responses if relay enforces stream mode
+            let deltaAcc = "";
+            let completedText = "";
+            for (const line of trimmedBody.split(/\r?\n/)) {
+              const trimmedLine = line.trim();
+              if (!trimmedLine.startsWith("data:")) continue;
+              const dataPart = trimmedLine.slice(5).trim();
+              if (!dataPart || dataPart === "[DONE]") continue;
+              try {
+                const evt = JSON.parse(dataPart) as {
+                  type?: string;
+                  delta?: string;
+                  response?: unknown;
+                };
+                if (evt.type === "response.output_text.delta" && typeof evt.delta === "string") {
+                  deltaAcc += evt.delta;
+                } else if (evt.type === "response.completed" && evt.response) {
+                  completedText = extractResponsesText(evt.response);
+                }
+              } catch {
+                // ignore malformed SSE line
+              }
+            }
+            rawContent = (completedText || deltaAcc).trim();
+          }
+        } else {
+          dsResp = rResp;
+        }
+      }
+
       if (!rawContent) {
         if (!dsResp.ok) {
           const errText = await dsResp.text().catch(() => "");
           let errMsg = `AI 接口请求失败 (HTTP ${dsResp.status})`;
+          let extracted = "";
           try {
-            const parsedErr = JSON.parse(errText) as { error?: { message?: string } };
-            if (parsedErr.error?.message) {
-              errMsg = `AI 接口返回错误 (HTTP ${dsResp.status})：${parsedErr.error.message}`;
+            const parsedErr = JSON.parse(errText) as {
+              error?: { message?: string } | string;
+              message?: string;
+              detail?: string;
+            };
+            if (typeof parsedErr.error === "object" && parsedErr.error?.message) {
+              extracted = parsedErr.error.message;
+            } else if (typeof parsedErr.error === "string") {
+              extracted = parsedErr.error;
+            } else if (parsedErr.message) {
+              extracted = parsedErr.message;
+            } else if (parsedErr.detail) {
+              extracted = parsedErr.detail;
             }
           } catch {
-            // ignore unparseable error body
+            const plain = errText.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+            if (plain) extracted = plain.slice(0, 160);
+          }
+          if (extracted) {
+            errMsg = `AI 接口返回错误 (HTTP ${dsResp.status})：${extracted}`;
           }
           res.status(502).json({ error: errMsg });
           return;
