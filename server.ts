@@ -828,13 +828,27 @@ async function startServer() {
   // SQLite database, auth, media upload, and admin console APIs
   registerDatabaseApi(app);
 
+  const resolveAiConfig = () => {
+    const apiKey =
+      process.env.AI_API_KEY?.trim() || process.env.DEEPSEEK_API_KEY?.trim() || "";
+    const rawBase =
+      process.env.AI_BASE_URL?.trim() ||
+      process.env.DEEPSEEK_BASE_URL?.trim() ||
+      "https://api.deepseek.com";
+    const model =
+      process.env.AI_MODEL?.trim() || process.env.DEEPSEEK_MODEL?.trim() || "deepseek-chat";
+    return { apiKey, rawBase, model };
+  };
+
   app.get("/api/health", (_req: Request, res: Response) => {
+    const aiCfg = resolveAiConfig();
     res.json({
       ok: true,
       capabilities: {
         discogsToken: Boolean(process.env.DISCOGS_TOKEN),
         spotifyApi: Boolean(process.env.SPOTIFY_CLIENT_ID && process.env.SPOTIFY_CLIENT_SECRET),
-        deepseekAi: Boolean(process.env.DEEPSEEK_API_KEY?.trim()),
+        deepseekAi: Boolean(aiCfg.apiKey),
+        aiModel: aiCfg.apiKey ? aiCfg.model : "",
       },
     });
   });
@@ -1448,12 +1462,13 @@ async function startServer() {
     };
   };
 
-  // DeepSeek AI autofill for sleeve-note editorial fields (grounded in real music databases; keeps API key strictly on server)
+  // AI autofill for sleeve-note editorial fields (grounded in real music databases; supports DeepSeek and OpenAI-compatible relays)
   app.post("/api/ai-autofill", async (req: Request, res: Response) => {
-    const apiKey = process.env.DEEPSEEK_API_KEY?.trim();
+    const { apiKey, rawBase, model } = resolveAiConfig();
     if (!apiKey) {
       res.status(503).json({
-        error: "服务端尚未配置 DEEPSEEK_API_KEY，请先在服务器 .env 中填入 DeepSeek API Key 并重启服务。",
+        error:
+          "服务端尚未配置 AI_API_KEY（或 DEEPSEEK_API_KEY），请先在服务器 .env 中填入 API Key 并重启服务。",
       });
       return;
     }
@@ -1483,24 +1498,31 @@ async function startServer() {
     const cardFormat: "LP 黑胶唱片" | "CD" = body.cardFormat === "cd" ? "CD" : "LP 黑胶唱片";
     const cdTrackDisplayMode: "sequential" | "by-disc" =
       body.cdTrackDisplayMode === "by-disc" ? "by-disc" : "sequential";
+    const useVision = body.useVision !== false;
+    const rawCoverUrl =
+      useVision && typeof body.coverUrl === "string"
+        ? body.coverUrl.trim().slice(0, 3_200_000)
+        : "";
 
-    let apiBase = (process.env.DEEPSEEK_BASE_URL?.trim() || "https://api.deepseek.com").replace(
-      /\/+$/,
-      ""
-    );
+    let apiBase = rawBase.replace(/\/chat\/completions\/?$/i, "").replace(/\/+$/, "");
     try {
       const parsedBase = new URL(apiBase);
       if (parsedBase.protocol !== "https:" || isPrivateOrDisallowedHost(parsedBase.hostname)) {
-        res.status(500).json({ error: "服务端 DEEPSEEK_BASE_URL 配置无效。" });
+        res.status(500).json({ error: "服务端 AI_BASE_URL / DEEPSEEK_BASE_URL 配置无效。" });
         return;
+      }
+      // OpenAI-compatible third-party relays (e.g. One-API / New-API / hikariapi.xyz) expect /v1 prefix
+      if (
+        parsedBase.hostname.toLowerCase() !== "api.deepseek.com" &&
+        (parsedBase.pathname === "" || parsedBase.pathname === "/")
+      ) {
+        parsedBase.pathname = "/v1";
       }
       apiBase = parsedBase.toString().replace(/\/+$/, "");
     } catch {
-      res.status(500).json({ error: "服务端 DEEPSEEK_BASE_URL 格式无效。" });
+      res.status(500).json({ error: "服务端 AI_BASE_URL / DEEPSEEK_BASE_URL 格式无效。" });
       return;
     }
-
-    const model = process.env.DEEPSEEK_MODEL?.trim() || "deepseek-chat";
 
     // Step 1: Retrieve verified release metadata & tracklist from MusicBrainz / Apple Music / Deezer / Discogs
     const grounded = await groundAlbumFromDatabases({
@@ -1512,6 +1534,38 @@ async function startServer() {
       cardFormat,
       cdTrackDisplayMode,
     });
+
+    // Step 2: If configured model supports vision, safely prepare cover image data URI for accurate coverArtNote
+    const supportsVisionModel =
+      /^(?:gpt-(?:4|5|6)|o[134]|claude-|gemini-|qwen.*vl|grok-.*vision|glm-.*v)/i.test(model) &&
+      !/^gpt-4-(?:0314|0613|32k)/i.test(model);
+
+    let coverDataUrl = "";
+    if (supportsVisionModel && rawCoverUrl) {
+      if (/^data:image\/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(rawCoverUrl)) {
+        coverDataUrl = rawCoverUrl;
+      } else if (/^https:\/\//i.test(rawCoverUrl)) {
+        try {
+          const parsedCover = new URL(rawCoverUrl);
+          if (!isPrivateOrDisallowedHost(parsedCover.hostname)) {
+            const imgResp = await fetchWithTimeout(
+              parsedCover.toString(),
+              { headers: { "User-Agent": BROWSER_UA, Accept: "image/*" } },
+              4500
+            );
+            const cType = imgResp.headers.get("content-type")?.split(";")[0]?.trim() || "";
+            if (imgResp.ok && /^image\/(?:png|jpeg|jpg|webp)$/i.test(cType)) {
+              const buf = Buffer.from(await imgResp.arrayBuffer());
+              if (buf.length > 0 && buf.length <= 2_500_000) {
+                coverDataUrl = `data:${cType};base64,${buf.toString("base64")}`;
+              }
+            }
+          }
+        } catch {
+          // ignore cover fetch failure; proceed with text-only grounding
+        }
+      }
+    }
 
     const userLines = [
       `专辑名称：${title}`,
@@ -1561,20 +1615,24 @@ async function startServer() {
     ].filter(Boolean);
 
     const systemPrompt = [
-      "你是一位极其严谨的资深黑胶与 CD 唱片档案编辑，负责为唱片收藏卡整理客观、准确的中文导聆文案。",
-      "核心铁律（必须严格遵守，宁缺毋滥）：",
-      "1. 严格返回合法 JSON 对象，不要输出任何额外说明或 Markdown 标记（不要使用 * 或 #）。",
-      "2. 【绝对禁止编造事实】：你当前不具备联网搜索能力，也看不到用户的封面图片。凡是 [用户提供元数据] 与 [数据库核验资料] 中未出现、且你无法 100% 确信属实的客观事实，一律禁止臆测或胡编。",
-      "3. 【曲目列表 tracklist 规则】：",
+      "你是一位极其严谨的资深黑胶与 CD 唱片档案编辑，负责为唱片收藏卡撰写准确、扎实、出版物水准的中文导聆文案。",
+      "核心准则：",
+      "1. 只返回合法 JSON 对象，不要输出额外解释或 Markdown 星号/井号。",
+      "2. 紧扣用户所填专辑与艺人身份，结合 [数据库核验资料] 客观撰写，严禁将其他专辑的歌名、榜单或背景张冠李戴。",
+      "3. 【一语定调 tagline】（必写）：20-45字，凝练概括该专辑的音乐定位、年代气质与听觉辨识度。",
+      "4. 【版本信息 editionInfo】（必写）：依据用户填的首版/再版厂牌、年份、地区、唱片编号和 [数据库核验资料] 中的媒介规格，写 1 段清晰准确的版次说明；未核实的克重、刻片工艺或母带师姓名切勿凭空编造。",
+      "5. 【奖项/评价 awardsAndReviews】：若确知真实的榜单成绩（如 Oricon / Billboard 最高名次）、行业奖项或权威评价，列出 1-3 条；若偏小众或完全不确定，返回空数组 []，勿编造虚假打分。",
+      "6. 【曲目列表 tracklist】：",
       grounded.verifiedTracklist.length > 0
-        ? "   - 本次已从权威曲库检索到 [已核验官方曲目列表]，JSON 中 tracklist 请原封不动保留该列表，严禁增删、篡改歌名或凭空编造 A/B 面。"
-        : "   - 本次未在公开曲库检索到该唱片的曲目。只有当你对该专辑的完整曲目有 100% 确切记忆时才可填写；一旦有任何不确定，或只能想起零散几首，tracklist 必须返回空数组 []！严禁猜测、凑数或自创歌名。",
-      "4. 【奖项与评价 awardsAndReviews 规则】：仅填写你 100% 确信真实存在的知名权威奖项或公认媒体评分（如某权威榜单明确收录）；如果该唱片较冷门、偏私人或你不确定具体评分与年份，必须返回空数组 []，严禁编造“Pitchfork 8.x分”、“金曲奖”、“全美最佳”等虚假荣誉。",
-      "5. 【版本信息 editionInfo 规则】：仅依据用户输入的厂牌/年份/地区/编号及 [数据库核验资料] 中的媒介规格整理版次说明；严禁编造未核实的 180g 克重、半速刻片、母带工程师姓名、日版侧标或内页附件细节。",
-      "6. 【封面美学 coverArtNote 规则】：你看不到实际封面图片！除非 [数据库核验资料] 提供了封面设计师/摄影师署名或你 100% 确知该名盘公开公认的封面视觉史料，否则必须返回空字符串 \"\"！严禁看标题盲猜画面色调、人物衣着、表情或构图。",
-      "7. 【一语定调 tagline 与音乐特性 musicalCharacteristics】：结合歌手、流派、发行年代与曲目编排做克制、准确、富有质感的导聆；不确定专辑是第几张专辑或具体录音室幕后时，切勿乱标“第几张专辑”或虚构录音细节。",
-      "8. 返回 JSON 结构严格如下：",
-      '{"tagline":"一句话定调（不确定可留空）","editionInfo":"版本信息说明（客观整理已知版次信息，不确定可留空）","awardsAndReviews":[],"tracklist":[],"musicalCharacteristics":["音乐特性与创作背景段落"],"coverArtNote":"封面美学与视觉解析（看不到图片且不确定史料时必须返回空字符串）"}',
+        ? "   - 已提供 [已核验官方曲目列表]，请原封不动保留该列表，严禁增删或改写歌名。"
+        : "   - 未检索到官方曲目时，仅在你 100% 确知完整曲目才填写；若无法确定完整歌单，必须返回空数组 []，严禁编造或拼凑其他专辑曲目。",
+      "7. 【音乐特性与背景 musicalCharacteristics】（必写）：撰写 2-3 段有信息量的音乐分析与背景介绍（编曲配器、声线/演奏特点、时代流派语境），严禁引用未收录在本专里的虚假曲目或错标“第几张专辑”。",
+      "8. 【封面美学 coverArtNote】：",
+      coverDataUrl
+        ? "   - 本次已附上实际唱片封面图，请直接观察封面上的构图、色彩、字体排版、人物神态/主体意象与年代美学，写出 60-130 字准确到位的视觉解析。"
+        : "   - 若你确知该唱片的真实封面视觉特征或数据库提供了封面设计师署名，请写出 60-120 字客观解析；若完全不了解封面画面，请返回空字符串 \"\"，切勿看标题瞎猜颜色与衣着。",
+      "9. 返回 JSON 字段结构严格如下：",
+      '{"tagline":"一语定调","editionInfo":"版本信息说明","awardsAndReviews":[],"tracklist":[],"musicalCharacteristics":["段落1","段落2"],"coverArtNote":""}',
     ].join("\n");
 
     const userPrompt = [
@@ -1587,8 +1645,25 @@ async function startServer() {
       "请严格依据以上已知信息输出 JSON：",
     ].join("\n");
 
-    try {
-      const dsResp = await fetchWithTimeout(
+    const textMessages = [
+      { role: "system", content: systemPrompt },
+      { role: "user", content: userPrompt },
+    ];
+    const primaryMessages = coverDataUrl
+      ? [
+          { role: "system", content: systemPrompt },
+          {
+            role: "user",
+            content: [
+              { type: "text", text: userPrompt },
+              { type: "image_url", image_url: { url: coverDataUrl, detail: "low" } },
+            ],
+          },
+        ]
+      : textMessages;
+
+    const callCompletion = async (payload: Record<string, unknown>) =>
+      fetchWithTimeout(
         `${apiBase}/chat/completions`,
         {
           method: "POST",
@@ -1596,27 +1671,35 @@ async function startServer() {
             "Content-Type": "application/json",
             Authorization: `Bearer ${apiKey}`,
           },
-          body: JSON.stringify({
-            model,
-            messages: [
-              { role: "system", content: systemPrompt },
-              { role: "user", content: userPrompt },
-            ],
-            response_format: { type: "json_object" },
-            temperature: 0,
-            max_tokens: 1800,
-          }),
+          body: JSON.stringify(payload),
         },
         45000
       );
 
+    try {
+      let dsResp = await callCompletion({
+        model,
+        messages: primaryMessages,
+        response_format: { type: "json_object" },
+        temperature: 0,
+        max_tokens: 2000,
+      });
+
+      // Automatic compatibility fallback for third-party relays, reasoning models (o-series/gpt-5), or text-only models
+      if (!dsResp.ok && (dsResp.status === 400 || dsResp.status === 415 || dsResp.status === 422)) {
+        dsResp = await callCompletion({
+          model,
+          messages: textMessages,
+        });
+      }
+
       if (!dsResp.ok) {
         const errText = await dsResp.text().catch(() => "");
-        let errMsg = `DeepSeek 请求失败 (HTTP ${dsResp.status})`;
+        let errMsg = `AI 接口请求失败 (HTTP ${dsResp.status})`;
         try {
           const parsedErr = JSON.parse(errText) as { error?: { message?: string } };
           if (parsedErr.error?.message) {
-            errMsg = `DeepSeek 接口返回错误：${parsedErr.error.message}`;
+            errMsg = `AI 接口返回错误：${parsedErr.error.message}`;
           }
         } catch {
           // ignore unparseable error body
@@ -1630,7 +1713,7 @@ async function startServer() {
       };
       const rawContent = dsData.choices?.[0]?.message?.content?.trim() ?? "";
       if (!rawContent) {
-        res.status(502).json({ error: "DeepSeek 未返回有效内容，请稍后重试。" });
+        res.status(502).json({ error: "AI 未返回有效内容，请稍后重试。" });
         return;
       }
 
@@ -1643,8 +1726,22 @@ async function startServer() {
       try {
         parsed = JSON.parse(jsonText) as Record<string, unknown>;
       } catch {
-        res.status(502).json({ error: "DeepSeek 返回格式无法解析，请重试一次。" });
-        return;
+        const firstBrace = jsonText.indexOf("{");
+        const lastBrace = jsonText.lastIndexOf("}");
+        if (firstBrace !== -1 && lastBrace > firstBrace) {
+          try {
+            parsed = JSON.parse(jsonText.slice(firstBrace, lastBrace + 1)) as Record<
+              string,
+              unknown
+            >;
+          } catch {
+            res.status(502).json({ error: "AI 返回格式无法解析，请重试一次。" });
+            return;
+          }
+        } else {
+          res.status(502).json({ error: "AI 返回格式无法解析，请重试一次。" });
+          return;
+        }
       }
 
       const toCleanString = (v: unknown, maxLen = 1500): string =>
@@ -1679,7 +1776,7 @@ async function startServer() {
       const isAbort = err instanceof Error && err.name === "AbortError";
       res.status(502).json({
         error: isAbort
-          ? "DeepSeek 响应超时，请稍后再试。"
+          ? "AI 响应超时，请稍后再试。"
           : `AI 填写请求失败：${err instanceof Error ? err.message : "网络异常"}`,
       });
     }

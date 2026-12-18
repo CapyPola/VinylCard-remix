@@ -221,14 +221,35 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
   const [moreAlbumUrl, setMoreAlbumUrl] = useState("");
   const [resolvingAlbumUrl, setResolvingAlbumUrl] = useState(false);
   const [aiFilling, setAiFilling] = useState(false);
+  const [aiUseVision, setAiUseVision] = useState(true);
   const [aiOverwrite, setAiOverwrite] = useState(false);
+  const [activeAiModel, setActiveAiModel] = useState<string>("");
   const [aiNotice, setAiNotice] = useState<{
     type: "success" | "error";
     text: string;
   } | null>(null);
 
+  useEffect(() => {
+    let active = true;
+    fetch("/api/health")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { capabilities?: { aiModel?: string } } | null) => {
+        if (active && d?.capabilities?.aiModel) {
+          setActiveAiModel(d.capabilities.aiModel);
+        }
+      })
+      .catch(() => {
+        // ignore health check error
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   // Collapsible section open/closed states
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({
+    moreAlbums: true,
+  });
   const toggleColl = (key: string) => setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }));
 
   // Top bar color & interactive cover eyedropper state
@@ -456,6 +477,46 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
         const trimmed = val.trim();
         return trimmed === a.trim() || trimmed === b.trim() ? "" : trimmed;
       };
+
+      // Resolve cover URL for multimodal AI models only when 结合封面识图 is enabled
+      let coverUrlForAi = "";
+      if (aiUseVision && displayCoverUrl) {
+        if (/^https:\/\//i.test(displayCoverUrl) || /^data:image\//i.test(displayCoverUrl)) {
+          coverUrlForAi = displayCoverUrl;
+        } else if (displayCoverUrl.startsWith("/")) {
+          try {
+            coverUrlForAi = await new Promise<string>((resolve) => {
+              const img = new Image();
+              img.crossOrigin = "anonymous";
+              img.onload = () => {
+                try {
+                  const maxSide = 384;
+                  const scale = Math.min(1, maxSide / Math.max(img.width || 1, img.height || 1));
+                  const w = Math.max(1, Math.round(img.width * scale));
+                  const h = Math.max(1, Math.round(img.height * scale));
+                  const cvs = document.createElement("canvas");
+                  cvs.width = w;
+                  cvs.height = h;
+                  const ctx = cvs.getContext("2d");
+                  if (!ctx) {
+                    resolve("");
+                    return;
+                  }
+                  ctx.drawImage(img, 0, 0, w, h);
+                  resolve(cvs.toDataURL("image/jpeg", 0.82));
+                } catch {
+                  resolve("");
+                }
+              };
+              img.onerror = () => resolve("");
+              img.src = displayCoverUrl;
+            });
+          } catch {
+            coverUrlForAi = "";
+          }
+        }
+      }
+
       const resp = await fetch("/api/ai-autofill", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -480,11 +541,14 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
           ),
           cardFormat: studioFormat,
           cdTrackDisplayMode: resolveCdTrackDisplayMode(card),
+          useVision: aiUseVision,
+          coverUrl: aiUseVision ? coverUrlForAi : "",
         }),
       });
 
       const data = (await resp.json()) as {
         error?: string;
+        model?: string;
         matchedSources?: string[];
         tracklistVerified?: boolean;
         tracklistSource?: string;
@@ -498,6 +562,9 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
 
       if (!resp.ok) {
         throw new Error(data.error || "AI 填写失败，请稍后重试");
+      }
+      if (data.model) {
+        setActiveAiModel(data.model);
       }
 
       const isBlankOrStarterText = (val: string, a: string, b: string) => {
@@ -1435,7 +1502,7 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
         </CollapsibleSection>
       </div>
 
-      {/* AI 一键填写（位于「导语与版本信息」上方，使用 DeepSeek 模型补全下方 5 项文本，可继续手动修改） */}
+      {/* AI 一键填写（位于「导语与版本信息」上方，支持 DeepSeek 及第三方 OpenAI 兼容模型） */}
       <div className="border-t border-black/[0.06] py-3.5 dark:border-white/[0.08]">
         <div className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1445,7 +1512,7 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
                 AI 智能填写文案
               </span>
               <span className="rounded-md bg-black/[0.06] px-1.5 py-0.5 text-[10px] font-medium text-[#6E6E73] dark:bg-white/[0.1] dark:text-[#98989D]">
-                DeepSeek
+                {activeAiModel || "AI"}
               </span>
             </div>
             <button
@@ -1467,15 +1534,26 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
             依据上方专辑与版次信息自动补全下方“导语与版本信息”、“奖项/评价”、“曲目列表”、“音乐特性与背景”、“封面美学与视觉解析”模块，填入后可自由修改。 - AI生成内容仅供参考，请核对后使用。
           </p>
 
-          <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-[#3A3A3C] select-none dark:text-[#D1D1D6]">
-            <input
-              type="checkbox"
-              checked={aiOverwrite}
-              onChange={(e) => setAiOverwrite(e.target.checked)}
-              className="h-3.5 w-3.5 rounded accent-[#1D1D1F] dark:accent-white"
-            />
-            <span>覆盖已填内容（默认仅补全空白或示例文本）</span>
-          </label>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+            <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-[#3A3A3C] select-none dark:text-[#D1D1D6]">
+              <input
+                type="checkbox"
+                checked={aiUseVision}
+                onChange={(e) => setAiUseVision(e.target.checked)}
+                className="h-3.5 w-3.5 rounded accent-[#1D1D1F] dark:accent-white"
+              />
+              <span>结合封面识图</span>
+            </label>
+            <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-[#3A3A3C] select-none dark:text-[#D1D1D6]">
+              <input
+                type="checkbox"
+                checked={aiOverwrite}
+                onChange={(e) => setAiOverwrite(e.target.checked)}
+                className="h-3.5 w-3.5 rounded accent-[#1D1D1F] dark:accent-white"
+              />
+              <span>覆盖已填内容（默认仅补全空白或示例文本）</span>
+            </label>
+          </div>
 
           {aiNotice && (
             <div
