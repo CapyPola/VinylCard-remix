@@ -1664,19 +1664,26 @@ async function startServer() {
         ]
       : textMessages;
 
+    const fetchAiWithRetry = async (url: string, init: RequestInit): Promise<globalThis.Response> => {
+      try {
+        return await fetchWithTimeout(url, init, 45000);
+      } catch (err) {
+        const isAbort = err instanceof Error && err.name === "AbortError";
+        if (isAbort) throw err;
+        await new Promise((r) => setTimeout(r, 450));
+        return await fetchWithTimeout(url, init, 45000);
+      }
+    };
+
     const callCompletion = async (payload: Record<string, unknown>) =>
-      fetchWithTimeout(
-        `${apiBase}/chat/completions`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${apiKey}`,
-          },
-          body: JSON.stringify(payload),
+      fetchAiWithRetry(`${apiBase}/chat/completions`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
         },
-        45000
-      );
+        body: JSON.stringify(payload),
+      });
 
     try {
       let dsResp = await callCompletion({
@@ -1712,7 +1719,7 @@ async function startServer() {
           }
         }
         const callGeminiNative = async (withImage: boolean, withMime: boolean) =>
-          fetchWithTimeout(
+          fetchAiWithRetry(
             `${apiOrigin}/v1beta/models/${encodeURIComponent(model)}:generateContent`,
             {
               method: "POST",
@@ -1735,8 +1742,7 @@ async function startServer() {
                   ...(withMime ? { responseMimeType: "application/json" } : {}),
                 },
               }),
-            },
-            45000
+            }
           );
 
         let gResp = await callGeminiNative(Boolean(coverDataUrl), true);
@@ -1845,10 +1851,16 @@ async function startServer() {
       });
     } catch (err) {
       const isAbort = err instanceof Error && err.name === "AbortError";
+      const causeObj =
+        err instanceof Error && "cause" in err && err.cause && typeof err.cause === "object"
+          ? (err.cause as { code?: string; message?: string })
+          : null;
+      const causeDetail = causeObj?.code || causeObj?.message || "";
+      const baseMsg = err instanceof Error ? err.message : "网络异常";
       res.status(502).json({
         error: isAbort
           ? "AI 响应超时，请稍后再试。"
-          : `AI 填写请求失败：${err instanceof Error ? err.message : "网络异常"}`,
+          : `AI 填写请求失败：${causeDetail ? `${baseMsg} (${causeDetail})` : baseMsg}`,
       });
     }
   });
