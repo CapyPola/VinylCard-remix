@@ -834,8 +834,183 @@ async function startServer() {
       capabilities: {
         discogsToken: Boolean(process.env.DISCOGS_TOKEN),
         spotifyApi: Boolean(process.env.SPOTIFY_CLIENT_ID && process.env.SPOTIFY_CLIENT_SECRET),
+        deepseekAi: Boolean(process.env.DEEPSEEK_API_KEY?.trim()),
       },
     });
+  });
+
+  // DeepSeek AI autofill for sleeve-note editorial fields (keeps API key strictly on server)
+  app.post("/api/ai-autofill", async (req: Request, res: Response) => {
+    const apiKey = process.env.DEEPSEEK_API_KEY?.trim();
+    if (!apiKey) {
+      res.status(503).json({
+        error: "服务端尚未配置 DEEPSEEK_API_KEY，请先在服务器 .env 中填入 DeepSeek API Key 并重启服务。",
+      });
+      return;
+    }
+
+    const body = (req.body && typeof req.body === "object" ? req.body : {}) as Record<
+      string,
+      unknown
+    >;
+    const cleanStr = (val: unknown, maxLen = 200): string =>
+      typeof val === "string" ? val.trim().slice(0, maxLen) : "";
+
+    const title = cleanStr(body.title, 200);
+    if (!title) {
+      res.status(400).json({ error: "请先填写专辑名称后再使用 AI 一键填写。" });
+      return;
+    }
+
+    const genre = cleanStr(body.genre, 120);
+    const personnel = cleanStr(body.personnel, 300);
+    const originalLabel = cleanStr(body.originalLabel, 120);
+    const originalYear = cleanStr(body.originalYear, 40);
+    const originalRegion = cleanStr(body.originalRegion, 60);
+    const reissueLabel = cleanStr(body.reissueLabel, 120);
+    const reissueYear = cleanStr(body.reissueYear, 40);
+    const reissueRegion = cleanStr(body.reissueRegion, 60);
+    const catalogNumber = cleanStr(body.catalogNumber, 100);
+    const cardFormat = body.cardFormat === "cd" ? "CD" : "LP 黑胶唱片";
+    const cdTrackDisplayMode =
+      body.cdTrackDisplayMode === "by-disc" ? "by-disc" : "sequential";
+
+    let apiBase = (process.env.DEEPSEEK_BASE_URL?.trim() || "https://api.deepseek.com").replace(
+      /\/+$/,
+      ""
+    );
+    try {
+      const parsedBase = new URL(apiBase);
+      if (parsedBase.protocol !== "https:" || isPrivateOrDisallowedHost(parsedBase.hostname)) {
+        res.status(500).json({ error: "服务端 DEEPSEEK_BASE_URL 配置无效。" });
+        return;
+      }
+      apiBase = parsedBase.toString().replace(/\/+$/, "");
+    } catch {
+      res.status(500).json({ error: "服务端 DEEPSEEK_BASE_URL 格式无效。" });
+      return;
+    }
+
+    const model = process.env.DEEPSEEK_MODEL?.trim() || "deepseek-chat";
+
+    const contextLines = [
+      `专辑名称：${title}`,
+      personnel ? `歌手 / 艺人 / 演奏阵容：${personnel}` : "",
+      `卡片制式：${cardFormat}`,
+      genre ? `流派/风格：${genre}` : "",
+      originalLabel || originalYear || originalRegion
+        ? `首版信息：${[originalLabel, originalYear, originalRegion].filter(Boolean).join(" / ")}`
+        : "",
+      reissueLabel || reissueYear || reissueRegion
+        ? `再版信息：${[reissueLabel, reissueYear, reissueRegion].filter(Boolean).join(" / ")}`
+        : "",
+      catalogNumber ? `唱片编号：${catalogNumber}` : "",
+      cardFormat === "CD" && cdTrackDisplayMode === "by-disc"
+        ? "CD 曲目排版：按 Disc 分碟（如为多碟请按 Disc 1 / Disc 2 分组）"
+        : "",
+    ].filter(Boolean);
+
+    const systemPrompt = [
+      "你是一位资深黑胶与 CD 唱片档案编辑，专门撰写精致、客观、出版物水准的中文唱片内页导聆卡片文案（Sleeve Notes）。",
+      "要求：",
+      "1. 严格返回合法 JSON 对象，不要输出任何额外说明或 Markdown 代码块以外的文本。",
+      "2. 文本风格克制、有质感、信息密度高，不使用空洞夸张的宣传词，不使用 Markdown 星号或井号。",
+      "3. 务必以用户提供的「专辑名称」与「歌手 / 艺人 / 演奏阵容」作为核心身份定位依据，并结合首版/再版厂牌、年份、地区、唱片编号（Catalog Number）和媒介制式（LP 或 CD）撰写各模块内容。",
+      "4. 奖项/评价保持严谨克制；若该专辑没有知名媒体评分/榜单记录，可返回空数组或 1-2 条公认乐评简述，不要编造虚假奖项。",
+      "5. 曲目列表如为 LP，优先采用 'A1. 曲名'、'B1. 曲名' 格式；如为单碟 CD 采用 '1. 曲名'，如为多碟 CD 采用 ['Disc 1', '1. 曲名', ..., 'Disc 2', '1. 曲名']。尽量保持准确，不确定的附加曲目勿臆造。",
+      "6. 返回 JSON 字段结构严格如下：",
+      '{"tagline":"一句话定调导语（20-45字）","editionInfo":"版本信息说明（1-2段，涵盖压片/母带/装帧特征）","awardsAndReviews":["媒体评分或重要评价（1-3条字符串）"],"tracklist":["曲目条目字符串数组"],"musicalCharacteristics":["音乐特性与创作背景段落（2-3段字符串数组）"],"coverArtNote":"封面美学与视觉解析（1段，约60-130字）"}',
+    ].join("\n");
+
+    const userPrompt = `请根据以下唱片元数据生成完整的内页卡片文案 JSON：\n${contextLines.join("\n")}`;
+
+    try {
+      const dsResp = await fetchWithTimeout(
+        `${apiBase}/chat/completions`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify({
+            model,
+            messages: [
+              { role: "system", content: systemPrompt },
+              { role: "user", content: userPrompt },
+            ],
+            response_format: { type: "json_object" },
+            temperature: 0.4,
+            max_tokens: 1800,
+          }),
+        },
+        45000
+      );
+
+      if (!dsResp.ok) {
+        const errText = await dsResp.text().catch(() => "");
+        let errMsg = `DeepSeek 请求失败 (HTTP ${dsResp.status})`;
+        try {
+          const parsedErr = JSON.parse(errText) as { error?: { message?: string } };
+          if (parsedErr.error?.message) {
+            errMsg = `DeepSeek 接口返回错误：${parsedErr.error.message}`;
+          }
+        } catch {
+          // ignore unparseable error body
+        }
+        res.status(502).json({ error: errMsg });
+        return;
+      }
+
+      const dsData = (await dsResp.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+      };
+      const rawContent = dsData.choices?.[0]?.message?.content?.trim() ?? "";
+      if (!rawContent) {
+        res.status(502).json({ error: "DeepSeek 未返回有效内容，请稍后重试。" });
+        return;
+      }
+
+      const jsonText = rawContent
+        .replace(/^```(?:json)?\s*/i, "")
+        .replace(/\s*```$/i, "")
+        .trim();
+
+      let parsed: Record<string, unknown>;
+      try {
+        parsed = JSON.parse(jsonText) as Record<string, unknown>;
+      } catch {
+        res.status(502).json({ error: "DeepSeek 返回格式无法解析，请重试一次。" });
+        return;
+      }
+
+      const toCleanString = (v: unknown, maxLen = 1500): string =>
+        typeof v === "string" ? v.trim().slice(0, maxLen) : "";
+      const toCleanArray = (v: unknown, maxItems = 80, maxLen = 300): string[] =>
+        Array.isArray(v)
+          ? v
+              .map((item) => (typeof item === "string" ? item.trim().slice(0, maxLen) : ""))
+              .filter(Boolean)
+              .slice(0, maxItems)
+          : [];
+
+      res.json({
+        model,
+        tagline: toCleanString(parsed.tagline, 300),
+        editionInfo: toCleanString(parsed.editionInfo, 1200),
+        awardsAndReviews: toCleanArray(parsed.awardsAndReviews, 10, 240),
+        tracklist: toCleanArray(parsed.tracklist, 120, 200),
+        musicalCharacteristics: toCleanArray(parsed.musicalCharacteristics, 8, 800),
+        coverArtNote: toCleanString(parsed.coverArtNote, 1000),
+      });
+    } catch (err) {
+      const isAbort = err instanceof Error && err.name === "AbortError";
+      res.status(502).json({
+        error: isAbort
+          ? "DeepSeek 响应超时，请稍后再试。"
+          : `AI 填写请求失败：${err instanceof Error ? err.message : "网络异常"}`,
+      });
+    }
   });
 
   // Built-in Twikoo frontend preview endpoint (active only when VITE_TWIKOO_ENV_ID is not configured yet)

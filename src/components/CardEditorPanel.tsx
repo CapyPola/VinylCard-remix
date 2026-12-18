@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ChevronDown, Disc, Disc3, Loader2, Pipette, Plus, RotateCcw, Search, Trash2, X } from "lucide-react";
+import { ChevronDown, Disc, Disc3, Loader2, Pipette, Plus, RotateCcw, Search, Sparkles, Trash2, X } from "lucide-react";
 import {
   A4_MAX_HEIGHT_MM,
+  BLANK_CARD,
+  BLANK_CD_CARD,
   CD_CUSTOM_SIZE_BOUNDS,
   CD_PRINT_SIZE_OPTIONS,
   CD_RECORD_GRADE_OPTIONS,
@@ -218,6 +220,12 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
   const [bulkTracksMode, setBulkTracksMode] = useState(false);
   const [moreAlbumUrl, setMoreAlbumUrl] = useState("");
   const [resolvingAlbumUrl, setResolvingAlbumUrl] = useState(false);
+  const [aiFilling, setAiFilling] = useState(false);
+  const [aiOverwrite, setAiOverwrite] = useState(false);
+  const [aiNotice, setAiNotice] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
 
   // Collapsible section open/closed states
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
@@ -428,6 +436,177 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
       );
     } finally {
       setResolvingTracks(false);
+    }
+  };
+
+  const handleAiAutofill = async () => {
+    if (!card.title.trim()) {
+      setAiNotice({
+        type: "error",
+        text: "请先在「专辑基本信息」中填写专辑名称，再使用 AI 一键填写。",
+      });
+      return;
+    }
+
+    setAiFilling(true);
+    setAiNotice(null);
+
+    try {
+      const stripStarter = (val: string, a: string, b: string) => {
+        const trimmed = val.trim();
+        return trimmed === a.trim() || trimmed === b.trim() ? "" : trimmed;
+      };
+      const resp = await fetch("/api/ai-autofill", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: stripStarter(card.title, BLANK_CARD.title, BLANK_CD_CARD.title) || card.title.trim(),
+          genre: stripStarter(card.genre, BLANK_CARD.genre, BLANK_CD_CARD.genre),
+          personnel: stripStarter(card.personnel, BLANK_CARD.personnel, BLANK_CD_CARD.personnel),
+          originalLabel: stripStarter(
+            card.originalLabel,
+            BLANK_CARD.originalLabel,
+            BLANK_CD_CARD.originalLabel
+          ),
+          originalYear: card.originalYear,
+          originalRegion: card.originalRegion,
+          reissueLabel: card.reissueLabel,
+          reissueYear: card.reissueYear,
+          reissueRegion: card.reissueRegion,
+          catalogNumber: stripStarter(
+            card.catalogNumber,
+            BLANK_CARD.catalogNumber,
+            BLANK_CD_CARD.catalogNumber
+          ),
+          cardFormat: studioFormat,
+          cdTrackDisplayMode: resolveCdTrackDisplayMode(card),
+        }),
+      });
+
+      const data = (await resp.json()) as {
+        error?: string;
+        tagline?: string;
+        editionInfo?: string;
+        awardsAndReviews?: string[];
+        tracklist?: string[];
+        musicalCharacteristics?: string[];
+        coverArtNote?: string;
+      };
+
+      if (!resp.ok) {
+        throw new Error(data.error || "AI 填写失败，请稍后重试");
+      }
+
+      const isBlankOrStarterText = (val: string, a: string, b: string) => {
+        const trimmed = val.trim();
+        return !trimmed || trimmed === a.trim() || trimmed === b.trim();
+      };
+      const isBlankOrStarterArr = (arr: string[], a: string[], b: string[]) => {
+        const cleaned = arr.map((s) => s.trim()).filter(Boolean);
+        if (cleaned.length === 0) return true;
+        const norm = (list: string[]) => list.map((s) => s.trim()).filter(Boolean).join("\n");
+        const cur = cleaned.join("\n");
+        return cur === norm(a) || cur === norm(b);
+      };
+
+      const fillTagline = Boolean(
+        data.tagline &&
+          (aiOverwrite ||
+            isBlankOrStarterText(card.tagline, BLANK_CARD.tagline, BLANK_CD_CARD.tagline))
+      );
+      const fillEditionInfo = Boolean(
+        data.editionInfo &&
+          (aiOverwrite ||
+            isBlankOrStarterText(
+              card.editionInfo,
+              BLANK_CARD.editionInfo,
+              BLANK_CD_CARD.editionInfo
+            ))
+      );
+      const fillAwards = Boolean(
+        Array.isArray(data.awardsAndReviews) &&
+          data.awardsAndReviews.length > 0 &&
+          (aiOverwrite ||
+            isBlankOrStarterArr(
+              card.awardsAndReviews,
+              BLANK_CARD.awardsAndReviews,
+              BLANK_CD_CARD.awardsAndReviews
+            ))
+      );
+      const fillTracks = Boolean(
+        Array.isArray(data.tracklist) &&
+          data.tracklist.length > 0 &&
+          (aiOverwrite ||
+            isBlankOrStarterArr(
+              card.tracklist,
+              BLANK_CARD.tracklist,
+              BLANK_CD_CARD.tracklist
+            ))
+      );
+      const fillChars = Boolean(
+        Array.isArray(data.musicalCharacteristics) &&
+          data.musicalCharacteristics.length > 0 &&
+          (aiOverwrite ||
+            isBlankOrStarterArr(
+              card.musicalCharacteristics,
+              BLANK_CARD.musicalCharacteristics,
+              BLANK_CD_CARD.musicalCharacteristics
+            ))
+      );
+      const fillCoverNote = Boolean(
+        data.coverArtNote &&
+          (aiOverwrite ||
+            isBlankOrStarterText(
+              card.coverArtNote,
+              BLANK_CARD.coverArtNote,
+              BLANK_CD_CARD.coverArtNote
+            ))
+      );
+
+      const updatedCount = [
+        fillTagline,
+        fillEditionInfo,
+        fillAwards,
+        fillTracks,
+        fillChars,
+        fillCoverNote,
+      ].filter(Boolean).length;
+
+      if (updatedCount > 0) {
+        onChange((prev) => ({
+          ...prev,
+          ...(fillTagline && data.tagline ? { tagline: data.tagline } : {}),
+          ...(fillEditionInfo && data.editionInfo ? { editionInfo: data.editionInfo } : {}),
+          ...(fillAwards && data.awardsAndReviews
+            ? { awardsAndReviews: data.awardsAndReviews }
+            : {}),
+          ...(fillTracks && data.tracklist ? { tracklist: data.tracklist } : {}),
+          ...(fillChars && data.musicalCharacteristics
+            ? { musicalCharacteristics: data.musicalCharacteristics }
+            : {}),
+          ...(fillCoverNote && data.coverArtNote ? { coverArtNote: data.coverArtNote } : {}),
+          updatedAt: Date.now(),
+        }));
+      }
+
+      setAiNotice(
+        updatedCount > 0
+          ? {
+              type: "success",
+              text: `已通过 DeepSeek AI 填入 ${updatedCount} 项文本内容，可在下方对应输入框中继续手动修改。`,
+            }
+          : {
+              type: "error",
+              text: "目标区域均已有自定义内容；如需重新生成并替换，请勾选“覆盖已填内容”后再次点击。",
+            }
+      );
+    } catch (err) {
+      setAiNotice({
+        type: "error",
+        text: err instanceof Error ? err.message : "AI 填写请求失败，请检查网络或服务端配置",
+      });
+    } finally {
+      setAiFilling(false);
     }
   };
 
@@ -885,9 +1064,9 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
         </div>
       </div>
 
-      {/* 1. Main Visual & Title */}
+      {/* 1. Album Basic Info */}
       <div className="border-t border-black/[0.06] dark:border-white/[0.08]">
-        {renderSectionHeader("visual", "主视觉与标题")}
+        {renderSectionHeader("visual", "专辑基本信息")}
         <CollapsibleSection isOpen={!collapsed["visual"]}>
         <div className="space-y-3">
           <label className="block">
@@ -912,6 +1091,18 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
               onChange={(e) => setField("title", e.target.value)}
               placeholder="Blowin' the Blues Away（回车可换行）"
               className="am-glass-input w-full rounded-xl px-3.5 py-[7px] pr-6 text-sm leading-5"
+            />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
+              艺人 / 乐手阵容（可用 / 分隔或手动换行）
+            </span>
+            <GlassTextarea
+              rows={2}
+              value={card.personnel}
+              onChange={(e) => setField("personnel", e.target.value)}
+              placeholder="Horace Silver / Blue Mitchell / Junior Cook / Eugene Taylor / Louis Hayes"
+              className="am-glass-input w-full rounded-xl px-3.5 py-2 text-sm"
             />
           </label>
         </div>
@@ -1120,23 +1311,11 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
         </CollapsibleSection>
       </div>
 
-      {/* 2. Personnel & Pressing Info */}
+      {/* 2. Pressing Info */}
       <div className="border-t border-black/[0.06] dark:border-white/[0.08]">
-        {renderSectionHeader("personnel", "阵容与版次信息")}
+        {renderSectionHeader("personnel", "版本信息")}
         <CollapsibleSection isOpen={!collapsed["personnel"]}>
         <div className="space-y-3">
-          <label className="block">
-            <span className="mb-1 block text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
-              艺人 / 乐手阵容（可用 / 分隔或手动换行）
-            </span>
-            <GlassTextarea
-              rows={2}
-              value={card.personnel}
-              onChange={(e) => setField("personnel", e.target.value)}
-              placeholder="Horace Silver / Blue Mitchell / Junior Cook / Eugene Taylor / Louis Hayes"
-              className="am-glass-input w-full rounded-xl px-3.5 py-2 text-sm"
-            />
-          </label>
 
           <div className="grid grid-cols-3 gap-2.5">
             <label className="block">
@@ -1232,62 +1411,60 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
         </CollapsibleSection>
       </div>
 
-      {/* 3. Purchase Log & Condition */}
-      <div className="border-t border-black/[0.06] dark:border-white/[0.08]">
-        {renderSectionHeader("purchase", "购入信息与唱片成色")}
-        <CollapsibleSection isOpen={!collapsed["purchase"]}>
-        <div className="space-y-3">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <label className="block">
-              <span className="mb-1 block text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
-                购买渠道
+      {/* AI 一键填写（位于「导语与版本信息」上方，使用 DeepSeek 模型补全下方 5 项文本，可继续手动修改） */}
+      <div className="border-t border-black/[0.06] py-3.5 dark:border-white/[0.08]">
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <Sparkles className="h-3.5 w-3.5 text-[#1D1D1F] dark:text-[#F5F5F7]" />
+              <span className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                AI 智能填写文案
               </span>
-              <input
-                type="text"
-                value={card.purchaseChannel}
-                onChange={(e) => setField("purchaseChannel", e.target.value)}
-                placeholder="Discogs / 实体唱片店"
-                className="am-glass-input h-9 w-full rounded-xl px-3 text-sm"
-              />
-            </label>
-            <PurchaseDateField
-              value={card.purchaseDate}
-              onChange={(next) => setField("purchaseDate", next)}
-            />
-            <label className="block">
-              <span className="mb-1 block text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
-                购入金额
+              <span className="rounded-md bg-black/[0.06] px-1.5 py-0.5 text-[10px] font-medium text-[#6E6E73] dark:bg-white/[0.1] dark:text-[#98989D]">
+                DeepSeek
               </span>
-              <input
-                type="text"
-                value={card.purchasePrice}
-                onChange={(e) => setField("purchasePrice", e.target.value)}
-                placeholder="¥ 285"
-                className="am-glass-input h-9 w-full rounded-xl px-3 text-sm tabular-nums"
-              />
-            </label>
-            <div>
-              <span className="mb-1 block text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
-                唱片成色（显示于背面）
-              </span>
-              <AppleGlassSelect<string>
-                ariaLabel="选择唱片成色评级"
-                value={(card.recordGrade ?? "").trim() || "__none__"}
-                onChange={(val) =>
-                  setField("recordGrade", val === "__none__" ? "" : val)
-                }
-                options={[
-                  {
-                    value: "__none__",
-                    label: "不显示（未评级）",
-                  },
-                  ...(isCd ? CD_RECORD_GRADE_OPTIONS : LP_RECORD_GRADE_OPTIONS),
-                ]}
-              />
             </div>
+            <button
+              type="button"
+              disabled={aiFilling}
+              onClick={() => void handleAiAutofill()}
+              className="am-glass-btn-contrast inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl px-3 text-xs font-medium disabled:opacity-50 whitespace-nowrap"
+            >
+              {aiFilling ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5" />
+              )}
+              <span>{aiFilling ? "AI 生成中..." : "AI 一键填写"}</span>
+            </button>
           </div>
+
+          <p className="text-[11px] leading-relaxed text-[#6E6E73] dark:text-[#98989D]">
+            依据上方专辑与版次信息自动补全下方“导语与版本信息”、“奖项/评价”、“曲目列表”、“音乐特性与背景”、“封面美学与视觉解析”模块，填入后可自由修改。 - AI生成内容仅供参考，请核对后使用。
+          </p>
+
+          <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-[#3A3A3C] select-none dark:text-[#D1D1D6]">
+            <input
+              type="checkbox"
+              checked={aiOverwrite}
+              onChange={(e) => setAiOverwrite(e.target.checked)}
+              className="h-3.5 w-3.5 rounded accent-[#1D1D1F] dark:accent-white"
+            />
+            <span>覆盖已填内容（默认仅补全空白或示例文本）</span>
+          </label>
+
+          {aiNotice && (
+            <div
+              className={`rounded-xl px-3 py-2 text-[11px] leading-relaxed ${
+                aiNotice.type === "success"
+                  ? "border border-[#34C759]/30 bg-[#34C759]/10 text-[#1E7E34] dark:text-[#6EE7B7]"
+                  : "border border-[#FF9F0A]/30 bg-[#FF9F0A]/10 text-[#995C00] dark:border-[#FFD60A]/25 dark:bg-[#FFD60A]/10 dark:text-[#FFD60A]"
+              }`}
+            >
+              {aiNotice.text}
+            </div>
+          )}
         </div>
-        </CollapsibleSection>
       </div>
 
       {/* 4. Tagline & Edition Text */}
@@ -1864,6 +2041,64 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
               可添加多个自定义模块，填写标题与内容后会自动加入卡片并显示在「文字模块排序」中。此类模块仅保存在本地及您的个人「我的制作」数据中，不会上传至社区。
             </p>
           </div>
+        </CollapsibleSection>
+      </div>
+
+      {/* 8.8 Purchase Log & Condition */}
+      <div className="border-t border-black/[0.06] dark:border-white/[0.08]">
+        {renderSectionHeader("purchase", "购入信息与唱片成色")}
+        <CollapsibleSection isOpen={!collapsed["purchase"]}>
+        <div className="space-y-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <label className="block">
+              <span className="mb-1 block text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
+                购买渠道
+              </span>
+              <input
+                type="text"
+                value={card.purchaseChannel}
+                onChange={(e) => setField("purchaseChannel", e.target.value)}
+                placeholder="Discogs / 实体唱片店"
+                className="am-glass-input h-9 w-full rounded-xl px-3 text-sm"
+              />
+            </label>
+            <PurchaseDateField
+              value={card.purchaseDate}
+              onChange={(next) => setField("purchaseDate", next)}
+            />
+            <label className="block">
+              <span className="mb-1 block text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
+                购入金额
+              </span>
+              <input
+                type="text"
+                value={card.purchasePrice}
+                onChange={(e) => setField("purchasePrice", e.target.value)}
+                placeholder="¥ 285"
+                className="am-glass-input h-9 w-full rounded-xl px-3 text-sm tabular-nums"
+              />
+            </label>
+            <div>
+              <span className="mb-1 block text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
+                唱片成色（显示于背面）
+              </span>
+              <AppleGlassSelect<string>
+                ariaLabel="选择唱片成色评级"
+                value={(card.recordGrade ?? "").trim() || "__none__"}
+                onChange={(val) =>
+                  setField("recordGrade", val === "__none__" ? "" : val)
+                }
+                options={[
+                  {
+                    value: "__none__",
+                    label: "不显示（未评级）",
+                  },
+                  ...(isCd ? CD_RECORD_GRADE_OPTIONS : LP_RECORD_GRADE_OPTIONS),
+                ]}
+              />
+            </div>
+          </div>
+        </div>
         </CollapsibleSection>
       </div>
 
