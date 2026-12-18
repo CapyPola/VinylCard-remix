@@ -116,6 +116,39 @@ function extractMetaTag(html: string, nameOrProp: string): string {
   return "";
 }
 
+function formatTrackDurationSeconds(totalSec?: number): string {
+  if (typeof totalSec !== "number" || !Number.isFinite(totalSec) || totalSec <= 0) return "";
+  const rounded = Math.round(totalSec);
+  if (rounded <= 0) return "";
+  const hours = Math.floor(rounded / 3600);
+  const mins = Math.floor((rounded % 3600) / 60);
+  const secs = rounded % 60;
+  if (hours > 0) {
+    return `${hours}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+  }
+  return `${mins}:${String(secs).padStart(2, "0")}`;
+}
+
+function formatTrackDurationMs(ms?: number): string {
+  if (typeof ms !== "number" || !Number.isFinite(ms) || ms <= 0) return "";
+  return formatTrackDurationSeconds(ms / 1000);
+}
+
+function normalizeTrackDurationStr(raw?: string): string {
+  const s = (raw ?? "").trim();
+  if (!s) return "";
+  const m = s.match(/^(?:(\d{1,2}):)?(\d{1,2}):(\d{2})$/);
+  if (!m) return "";
+  const h = m[1] ? Number(m[1]) : 0;
+  const min = Number(m[2]);
+  const sec = Number(m[3]);
+  if (!Number.isFinite(min) || !Number.isFinite(sec) || sec >= 60) return "";
+  if (h === 0 && min === 0 && sec === 0) return "";
+  return h > 0
+    ? `${h}:${String(min).padStart(2, "0")}:${String(sec).padStart(2, "0")}`
+    : `${min}:${String(sec).padStart(2, "0")}`;
+}
+
 async function lookupItunesAlbum(
   id: string,
   country?: string
@@ -137,6 +170,7 @@ async function lookupItunesAlbum(
         copyright?: string;
         trackName?: string;
         trackNumber?: number;
+        trackTimeMillis?: number;
       }>;
     };
     if (!data.results || data.results.length === 0) return null;
@@ -163,7 +197,10 @@ async function lookupItunesAlbum(
     }
   }
 
-  const tracks = trackRows.map((t) => `${t.trackNumber ? `${t.trackNumber}. ` : ""}${t.trackName}`);
+  const tracks = trackRows.map((t) => {
+    const dur = formatTrackDurationMs(t.trackTimeMillis);
+    return `${t.trackNumber ? `${t.trackNumber}. ` : ""}${t.trackName}${dur ? ` - ${dur}` : ""}`;
+  });
 
   const label = (album.copyright ?? "")
     .replace(/^℗\s*\d{4}\s*/i, "")
@@ -280,7 +317,7 @@ async function lookupDeezerAlbum(id: string): Promise<ResolvedAlbumPayload | nul
     artist?: { name?: string };
     contributors?: Array<{ name?: string }>;
     genres?: { data?: Array<{ name?: string }> };
-    tracks?: { data?: Array<{ title?: string }> };
+    tracks?: { data?: Array<{ title?: string; duration?: number }> };
   };
   if (album.error || !album.title) return null;
 
@@ -292,7 +329,10 @@ async function lookupDeezerAlbum(id: string): Promise<ResolvedAlbumPayload | nul
     )
   );
   const cover = album.cover_xl ?? album.cover_big ?? "";
-  const tracks = (album.tracks?.data ?? []).map((t, i) => `${i + 1}. ${t.title ?? ""}`);
+  const tracks = (album.tracks?.data ?? []).map((t, i) => {
+    const dur = formatTrackDurationSeconds(t.duration);
+    return `${i + 1}. ${t.title ?? ""}${dur ? ` - ${dur}` : ""}`;
+  });
   const year = album.release_date ? album.release_date.slice(0, 4) : "";
 
   return {
@@ -394,7 +434,15 @@ async function lookupMusicBrainzRelease(mbid: string): Promise<ResolvedAlbumPayl
     "artist-credit"?: Array<{ name?: string; artist?: { name?: string } }>;
     "label-info"?: Array<{ "catalog-number"?: string; label?: { name?: string } }>;
     "release-group"?: { "first-release-date"?: string };
-    media?: Array<{ format?: string; tracks?: Array<{ title?: string; number?: string }> }>;
+    media?: Array<{
+      format?: string;
+      tracks?: Array<{
+        title?: string;
+        number?: string;
+        length?: number;
+        recording?: { length?: number };
+      }>;
+    }>;
   };
 
   const artist = (rel["artist-credit"] ?? [])
@@ -428,7 +476,10 @@ async function lookupMusicBrainzRelease(mbid: string): Promise<ResolvedAlbumPayl
     coverUrl: cover,
     allImages: [cover],
     tracklist: (rel.media ?? []).flatMap((m) =>
-      (m.tracks ?? []).map((t) => `${t.number ? `${t.number}. ` : ""}${t.title ?? ""}`)
+      (m.tracks ?? []).map((t) => {
+        const dur = formatTrackDurationMs(t.length ?? t.recording?.length);
+        return `${t.number ? `${t.number}. ` : ""}${t.title ?? ""}${dur ? ` - ${dur}` : ""}`;
+      })
     ),
   };
 }
@@ -459,7 +510,7 @@ async function lookupDiscogsRelease(id: string): Promise<ResolvedAlbumPayload | 
     labels?: Array<{ name: string; catno?: string }>;
     formats?: Array<{ name?: string; descriptions?: string[] }>;
     images?: Array<{ uri: string; type?: string }>;
-    tracklist?: Array<{ position?: string; title: string }>;
+    tracklist?: Array<{ position?: string; title: string; duration?: string; type_?: string }>;
   };
 
   let originalYear = rel.year ? String(rel.year) : "";
@@ -569,7 +620,14 @@ async function lookupDiscogsRelease(id: string): Promise<ResolvedAlbumPayload | 
     productionCredits: prodCreditParts.slice(0, 12).join("; "),
     coverUrl: primaryImage,
     allImages: (rel.images ?? []).map((i) => i.uri),
-    tracklist: (rel.tracklist ?? []).map((t) => `${t.position ? `${t.position} ` : ""}${t.title}`),
+    tracklist: (rel.tracklist ?? [])
+      .filter((t) => t.type_ !== "heading" && Boolean((t.title ?? "").trim()))
+      .map((t) => {
+        const dur = normalizeTrackDurationStr(t.duration);
+        const titlePart = (t.title ?? "").trim();
+        const prefix = t.position ? `${t.position.trim()} ` : "";
+        return `${prefix}${titlePart}${dur ? ` - ${dur}` : ""}`;
+      }),
   };
 }
 
@@ -1114,7 +1172,12 @@ async function startServer() {
           media?: Array<{
             position?: number;
             format?: string;
-            tracks?: Array<{ title?: string; number?: string }>;
+            tracks?: Array<{
+              title?: string;
+              number?: string;
+              length?: number;
+              recording?: { length?: number };
+            }>;
           }>;
         };
 
@@ -1132,7 +1195,8 @@ async function startServer() {
               const titleText = (t.title ?? "").trim();
               if (!titleText) return;
               const num = (t.number ?? "").trim() || String(tIdx + 1);
-              formattedTracklist.push(`${num}. ${titleText}`);
+              const dur = formatTrackDurationMs(t.length ?? t.recording?.length);
+              formattedTracklist.push(`${num}. ${titleText}${dur ? ` - ${dur}` : ""}`);
             });
           });
         } else {
@@ -1141,7 +1205,8 @@ async function startServer() {
               const titleText = (t.title ?? "").trim();
               if (!titleText) return;
               const num = (t.number ?? "").trim() || String(tIdx + 1);
-              formattedTracklist.push(`${num}. ${titleText}`);
+              const dur = formatTrackDurationMs(t.length ?? t.recording?.length);
+              formattedTracklist.push(`${num}. ${titleText}${dur ? ` - ${dur}` : ""}`);
             });
           });
         }
@@ -1614,8 +1679,67 @@ async function startServer() {
 
     trackCandidates.sort((a, b) => b.priority - a.priority);
     if (trackCandidates[0]) {
-      verifiedTracklist = trackCandidates[0].list;
+      const primaryList = [...trackCandidates[0].list];
       tracklistSource = trackCandidates[0].source;
+
+      // Cross-fill missing track durations (e.g. Discogs vinyl listing without durations + Apple Music/MB/Deezer with durations)
+      const splitTrackDur = (line: string) => {
+        const m = line.match(/^(.*?)\s*-\s*(\d{1,2}:\d{2}(?::\d{2})?)$/);
+        if (m) {
+          const normDur = normalizeTrackDurationStr(m[2]);
+          if (normDur) return { base: m[1].trim(), dur: normDur };
+        }
+        return { base: line.trim(), dur: "" };
+      };
+      const stripTrackNumForMatch = (base: string) =>
+        normalizeMusicKey(
+          base.replace(/^(?:[A-F]\d+\s*[-:.]?\s*|\d{1,3}\s*[-:.]\s*|\d{1,3}\s+)/i, "")
+        );
+
+      const fallbackPool = trackCandidates.slice(1);
+      if (fallbackPool.length > 0) {
+        const titleDurMap = new Map<string, string>();
+        for (const cand of fallbackPool) {
+          for (const line of cand.list) {
+            if (/^Disc\s+\d+$/i.test(line.trim())) continue;
+            const { base, dur } = splitTrackDur(line);
+            if (!dur) continue;
+            const key = stripTrackNumForMatch(base);
+            if (key && !titleDurMap.has(key)) {
+              titleDurMap.set(key, dur);
+            }
+          }
+        }
+
+        const primaryNonHeaders = primaryList.filter((l) => !/^Disc\s+\d+$/i.test(l.trim()));
+        const sameCountCandidate = fallbackPool.find((cand) => {
+          const nonHeaders = cand.list.filter((l) => !/^Disc\s+\d+$/i.test(l.trim()));
+          return (
+            nonHeaders.length === primaryNonHeaders.length &&
+            nonHeaders.some((l) => Boolean(splitTrackDur(l).dur))
+          );
+        });
+        const sameCountNonHeaders = sameCountCandidate
+          ? sameCountCandidate.list.filter((l) => !/^Disc\s+\d+$/i.test(l.trim()))
+          : [];
+
+        let nonHeaderIdx = 0;
+        verifiedTracklist = primaryList.map((line) => {
+          const trimmed = line.trim();
+          if (/^Disc\s+\d+$/i.test(trimmed)) return trimmed;
+          const curIdx = nonHeaderIdx++;
+          const { base, dur } = splitTrackDur(trimmed);
+          if (dur) return `${base} - ${dur}`;
+          const key = stripTrackNumForMatch(base);
+          let matchedDur = key ? titleDurMap.get(key) ?? "" : "";
+          if (!matchedDur && sameCountNonHeaders[curIdx]) {
+            matchedDur = splitTrackDur(sameCountNonHeaders[curIdx]).dur;
+          }
+          return matchedDur ? `${base} - ${matchedDur}` : trimmed;
+        });
+      } else {
+        verifiedTracklist = primaryList;
+      }
     }
 
     return {
@@ -1817,8 +1941,8 @@ async function startServer() {
       "3. awardsAndReviews（数组 1-3 条，尽量写出真实资料）：优先填入可确认的榜单成绩（如 Oricon 专辑榜/Billboard 最高排名）、销量/认证、行业奖项或权威媒体/乐评代表性评语（每条 12-38 字，不写网址）。仅当该唱片极其冷门且参考资料和认知中均无任何榜单/评价记录时，才返回 []。",
       "4. tracklist（数组）：",
       grounded.verifiedTracklist.length > 0
-        ? "   - 已提供已核验官方曲目列表，请原封不动原样保留，不得增删或改名。"
-        : "   - 若你确知完整曲目，按 A1/B1 或 1./2. 列出；若不确定完整歌单，返回 []。",
+        ? "   - 已提供已核验官方曲目列表：请完整保留每首歌的序号（如 A1 / 1.）和歌名；如果列表中某些曲目已附带“ - 分:秒”时长请原样保留；若某首暂缺时长且你能从史料/检索中确认真实时长，请在曲名后补充“ - 分:秒”（例如“A1 曲名 - 3:45”）；如果都搜索不到确切时长，曲目后面不要加“ - ”也不要写占位符，保持纯曲名让用户自己填写即可。"
+        : "   - 若你确知完整曲目，按 A1/B1 或 1./2. 列出；若同时搜到或确认该曲目真实时长，在歌名后用“ - 分:秒”附上（例如“A1 曲名 - 3:45”）；如果搜不到时长则曲目后面不要加任何时长或占位符，只保留曲名；若连完整歌单都不确定则返回 []。",
       "5. musicalCharacteristics（必写，2段，每段 80-150字）：",
       "   - 第 1 段写【历史定位与创作班底】：这是艺人的第几张专辑（写准确，不确定序数可写“早期/巅峰期代表作”）、发行时机、真实制作人/作曲/编曲家名单（优先引用核验班底或百科史料中的真实人名）、主打单曲或时代背景。",
       "   - 第 2 段写【实际编曲与听感细节】：落到真实的乐器编排（如弦乐组、合成器铺底、铜管或吉他质感）、节奏律动、人声咬字/唱腔特点与整张唱片的统一氛围，言之有物、不堆砌形容词。",
@@ -2174,11 +2298,73 @@ async function startServer() {
               .slice(0, maxItems)
           : [];
 
-      // Lock tracklist to verified DB data whenever a real tracklist was matched
+      const parseAiTrackDuration = (
+        line: string
+      ): { base: string; dur: string } => {
+        const cleaned = line
+          .trim()
+          .replace(/\s*(?:[-–—]\s*(?:--:--|0+:00|未知|不详|暂无|N\/A|\?+)|[（(](?:--:--|0+:00|未知|不详|暂无|N\/A|\?+)[）)])\s*$/i, "")
+          .trim();
+        const dashMatch = cleaned.match(/^(.*?)\s*[-–—]\s*(\d{1,2}:\d{2}(?::\d{2})?)$/);
+        if (dashMatch) {
+          const d = normalizeTrackDurationStr(dashMatch[2]);
+          if (d) return { base: dashMatch[1].trim(), dur: d };
+          return { base: dashMatch[1].trim(), dur: "" };
+        }
+        const parenMatch = cleaned.match(/^(.*?)\s*[（(](\d{1,2}:\d{2}(?::\d{2})?)[）)]$/);
+        if (parenMatch) {
+          const d = normalizeTrackDurationStr(parenMatch[2]);
+          if (d) return { base: parenMatch[1].trim(), dur: d };
+          return { base: parenMatch[1].trim(), dur: "" };
+        }
+        return { base: cleaned, dur: "" };
+      };
+
+      const stripNumForTrackMatch = (base: string) =>
+        normalizeMusicKey(
+          base.replace(/^(?:[A-F]\d+\s*[-:.]?\s*|\d{1,3}\s*[-:.]\s*|\d{1,3}\s+)/i, "")
+        );
+
+      const cleanedAiTracks = toCleanArray(parsed.tracklist, 120, 200).map((line) => {
+        if (/^Disc\s+\d+$/i.test(line)) return line;
+        const { base, dur } = parseAiTrackDuration(line);
+        return dur ? `${base} - ${dur}` : base;
+      });
+
+      // Lock verified track titles, while allowing AI to fill in missing durations when verified DB lacked times
       const tracklistVerified = grounded.verifiedTracklist.length > 0;
-      const finalTracklist = tracklistVerified
-        ? grounded.verifiedTracklist.slice(0, 120)
-        : toCleanArray(parsed.tracklist, 120, 200);
+      let finalTracklist: string[];
+      if (tracklistVerified) {
+        const aiDurByTitle = new Map<string, string>();
+        const aiNonHeaderTracks = cleanedAiTracks.filter((l) => !/^Disc\s+\d+$/i.test(l));
+        for (const aiLine of aiNonHeaderTracks) {
+          const { base, dur } = parseAiTrackDuration(aiLine);
+          if (!dur) continue;
+          const k = stripNumForTrackMatch(base);
+          if (k && !aiDurByTitle.has(k)) aiDurByTitle.set(k, dur);
+        }
+        const verifiedNonHeaderCount = grounded.verifiedTracklist.filter(
+          (l) => !/^Disc\s+\d+$/i.test(l.trim())
+        ).length;
+        const aiCanPosMatch = aiNonHeaderTracks.length === verifiedNonHeaderCount;
+        let vNonHeaderIdx = 0;
+
+        finalTracklist = grounded.verifiedTracklist.slice(0, 120).map((vLine) => {
+          const trimmed = vLine.trim();
+          if (/^Disc\s+\d+$/i.test(trimmed)) return trimmed;
+          const curIdx = vNonHeaderIdx++;
+          const { base, dur } = parseAiTrackDuration(trimmed);
+          if (dur) return `${base} - ${dur}`;
+          const k = stripNumForTrackMatch(base);
+          let aiDur = k ? aiDurByTitle.get(k) ?? "" : "";
+          if (!aiDur && aiCanPosMatch && aiNonHeaderTracks[curIdx]) {
+            aiDur = parseAiTrackDuration(aiNonHeaderTracks[curIdx]).dur;
+          }
+          return aiDur ? `${base} - ${aiDur}` : trimmed;
+        });
+      } else {
+        finalTracklist = cleanedAiTracks;
+      }
 
       const finalCoverIllustration =
         grounded.verifiedCoverIllustration || toCleanString(parsed.coverIllustration, 140);
