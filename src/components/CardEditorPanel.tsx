@@ -13,6 +13,7 @@ import {
   formatCoverArtCreditParts,
   getCardTextModuleLabel,
   getEffectiveCardDimensions,
+  isCdStandaloneDiscHeader,
   isCustomTextModuleId,
   LP_CUSTOM_SIZE_BOUNDS,
   LP_RECORD_GRADE_OPTIONS,
@@ -22,9 +23,12 @@ import {
   normalizeCdModuleOrder,
   normalizeLpModuleOrder,
   PAPER_STOCK_OPTIONS,
+  parseCdDiscEditorBuckets,
   parseLegacyCoverArtCredit,
   PRINT_SIZE_OPTIONS,
   resolveCdSpineThicknessMm,
+  resolveCdTrackColumns,
+  resolveCdTrackDisplayMode,
   resolveCoverRadiusPct,
   resolveCoverShadowStrength,
   resolveEffectiveAwards,
@@ -36,8 +40,10 @@ import {
   resolveShowSpineText,
   resolveSpineDisplayMode,
   resolveSpineTextColor,
+  serializeCdDiscEditorBuckets,
   type CardTextModuleId,
   type CdPrintSize,
+  type CdTrackDisplayMode,
   type CustomTextModule,
   type CustomTextModuleId,
   type LpTrackDisplayMode,
@@ -1305,8 +1311,8 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
             <label className="block">
               <span className="mb-1 block text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
                 {communitySourceEntry
-                  ? "加粗导语（勾选上方社区词条自动填入，可直接编辑与调整顺序）"
-                  : "加粗导语（一句话定调）"}
+                  ? "一语定调（勾选上方社区词条自动填入，可直接编辑与调整顺序）"
+                  : "一语定调"}
               </span>
               <GlassTextarea
                 rows={2}
@@ -1376,7 +1382,7 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
 
           <label className="block">
             <span className="mb-1 block text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
-              媒体评分与权威乐评简短引语（回车换行自动识别为一个独立条目，支持自由编辑排序）
+              媒体评分与权威乐评简短引语
             </span>
             <GlassTextarea
               rows={3}
@@ -1391,11 +1397,22 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
       </div>
 
       {/* 6. Tracklist */}
+      {(() => {
+        const isCdByDiscBulkMode =
+          isCd && resolveCdTrackDisplayMode(card) === "by-disc" && bulkTracksMode;
+        const cdDiscBuckets = isCdByDiscBulkMode
+          ? parseCdDiscEditorBuckets(card.tracklist)
+          : [];
+        const visibleTrackCount = card.tracklist.filter(
+          (t) => t.trim().length > 0 && !isCdStandaloneDiscHeader(t)
+        ).length;
+
+        return (
       <div className="border-t border-black/[0.06] dark:border-white/[0.08]">
-        {renderSectionHeader("tracks", "曲目列表", `${card.tracklist.length}`)}
+        {renderSectionHeader("tracks", "曲目列表", `${visibleTrackCount}`)}
         <CollapsibleSection isOpen={!collapsed["tracks"]}>
         <div className="space-y-3">
-          {!isCd && (
+          {!isCd ? (
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
               <div>
                 <span className="mb-1 block text-[11px] font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
@@ -1432,30 +1449,94 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
                 />
               </div>
             </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <div>
+                <span className="mb-1 block text-[11px] font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
+                  CD 曲目排列方式
+                </span>
+                <FluidSegmentedControl<CdTrackDisplayMode>
+                  ariaLabel="CD 曲目排列方式"
+                  shape="rounded"
+                  layout="equal"
+                  size="md"
+                  value={resolveCdTrackDisplayMode(card)}
+                  onChange={(val) => setField("cdTrackDisplayMode", val)}
+                  options={[
+                    { value: "sequential", label: "按专辑顺序" },
+                    { value: "by-disc", label: "按 Disc 分碟" },
+                  ]}
+                />
+              </div>
+              <div>
+                <span className="mb-1 block text-[11px] font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
+                  CD 每行显示数（长歌名自动换行）
+                </span>
+                <FluidSegmentedControl<"1" | "2">
+                  ariaLabel="CD 曲目每行显示数"
+                  shape="rounded"
+                  layout="equal"
+                  size="md"
+                  value={String(resolveCdTrackColumns(card)) as "1" | "2"}
+                  onChange={(val) => setField("cdTrackColumns", val === "1" ? 1 : 2)}
+                  options={[
+                    { value: "1", label: "单行一首" },
+                    { value: "2", label: "一行两首" },
+                  ]}
+                />
+              </div>
+            </div>
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs text-[#6E6E73] dark:text-[#98989D]">
-              A/B面或音轨曲目名称（支持一键批量粘贴解析）
+              {isCd
+                ? "音轨曲目名称（支持按 Disc 分碟与一键批量粘贴）"
+                : "A/B面或音轨曲目名称（支持一键批量粘贴解析）"}
             </span>
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => setBulkTracksMode((v) => !v)}
+                onClick={() => {
+                  if (bulkTracksMode) {
+                    const cleaned = card.tracklist.map((s) => s.trim()).filter(Boolean);
+                    if (cleaned.length !== card.tracklist.length) {
+                      setField("tracklist", cleaned);
+                    }
+                  }
+                  setBulkTracksMode((v) => !v);
+                }}
                 className={`inline-flex h-9 items-center rounded-full px-3 text-xs font-medium transition-colors whitespace-nowrap ${
                   bulkTracksMode ? "am-glass-btn-contrast" : "am-glass-btn"
                 }`}
               >
                 {bulkTracksMode ? "切换单条模式" : "批量粘贴曲目"}
               </button>
-              <button
-                type="button"
-                onClick={() => setField("tracklist", [...card.tracklist, ""])}
-                className="am-glass-btn inline-flex h-9 items-center gap-1 rounded-full px-3 text-xs font-medium whitespace-nowrap"
-              >
-                <Plus className="h-3 w-3" />
-                <span>添加单曲</span>
-              </button>
+              {isCdByDiscBulkMode ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextBuckets = [
+                      ...cdDiscBuckets,
+                      { discNumber: cdDiscBuckets.length + 1, lines: [""] },
+                    ];
+                    setField("tracklist", serializeCdDiscEditorBuckets(nextBuckets));
+                  }}
+                  className="am-glass-btn inline-flex h-9 items-center gap-1 rounded-full px-3 text-xs font-medium whitespace-nowrap"
+                >
+                  <Plus className="h-3 w-3" />
+                  <span>添加碟片</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setField("tracklist", [...card.tracklist, ""])}
+                  className="am-glass-btn inline-flex h-9 items-center gap-1 rounded-full px-3 text-xs font-medium whitespace-nowrap"
+                >
+                  <Plus className="h-3 w-3" />
+                  <span>添加单曲</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -1487,23 +1568,74 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
           )}
 
           {bulkTracksMode ? (
-            <label className="block">
-              <GlassTextarea
-                rows={6}
-                value={card.tracklist.join("\n")}
-                onChange={(e) =>
-                  setField(
-                    "tracklist",
-                    e.target.value.split("\n").map((s) => s.trim()).filter(Boolean)
-                  )
-                }
-                placeholder={"A1. Blowin' the Blues Away\nA2. The Stinger\nB1. Sister Sadie\nB2. Peace"}
-                className="am-glass-input w-full rounded-xl p-3 text-xs font-mono"
-              />
-              <span className="mt-1 block text-[11px] text-[#6E6E73] dark:text-[#98989D]">
-                每行输入一首曲目，支持自动排版换行。
-              </span>
-            </label>
+            isCdByDiscBulkMode ? (
+              <div className="space-y-3">
+                {cdDiscBuckets.map((disc, discIdx) => (
+                  <div key={`cd-disc-${disc.discNumber}`} className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-[#3A3A3C] dark:text-[#D1D1D6]">
+                        Disc {disc.discNumber}
+                      </span>
+                      {cdDiscBuckets.length > 1 && (
+                        <button
+                          type="button"
+                          aria-label={`删除 Disc ${disc.discNumber}`}
+                          onClick={() => {
+                            const nextBuckets = cdDiscBuckets.filter(
+                              (_, i) => i !== discIdx
+                            );
+                            setField(
+                              "tracklist",
+                              serializeCdDiscEditorBuckets(nextBuckets)
+                            );
+                          }}
+                          className="am-glass-btn inline-flex h-7 w-7 items-center justify-center rounded-lg text-[#6E6E73] transition-colors hover:text-[#FF3B30] dark:text-[#98989D] dark:hover:text-[#FF453A]"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                    <GlassTextarea
+                      rows={1}
+                      value={disc.lines.join("\n")}
+                      onChange={(e) => {
+                        const nextBuckets = cdDiscBuckets.map((b, i) =>
+                          i === discIdx
+                            ? { ...b, lines: e.target.value.split("\n") }
+                            : b
+                        );
+                        setField(
+                          "tracklist",
+                          serializeCdDiscEditorBuckets(nextBuckets)
+                        );
+                      }}
+                      placeholder={`输入 Disc ${disc.discNumber} 曲目（每行一首，按回车换行）`}
+                      className="am-glass-input w-full rounded-xl px-3 py-2 text-xs font-mono leading-relaxed"
+                    />
+                  </div>
+                ))}
+                <span className="block text-[11px] text-[#6E6E73] dark:text-[#98989D]">
+                  每行输入一首曲目，按回车换行，点击上方“添加碟片”可继续新增 Disc 文本框。
+                </span>
+              </div>
+            ) : (
+              <label className="block">
+                <GlassTextarea
+                  rows={6}
+                  value={card.tracklist.join("\n")}
+                  onChange={(e) => setField("tracklist", e.target.value.split("\n"))}
+                  placeholder={
+                    isCd
+                      ? "1. Track One\n2. Track Two\n3. Track Three\n4. Track Four"
+                      : "A1. Blowin' the Blues Away\nA2. The Stinger\nB1. Sister Sadie\nB2. Peace"
+                  }
+                  className="am-glass-input w-full rounded-xl p-3 text-xs font-mono"
+                />
+                <span className="mt-1 block text-[11px] text-[#6E6E73] dark:text-[#98989D]">
+                  每行输入一首曲目，按回车换行，支持自动排版换行。
+                </span>
+              </label>
+            )
           ) : (
             <div className="space-y-2">
               {card.tracklist.map((track, index) => (
@@ -1542,6 +1674,8 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
         </div>
         </CollapsibleSection>
       </div>
+        );
+      })()}
 
       {/* 7. Musical Characteristics */}
       <div className="border-t border-black/[0.06] dark:border-white/[0.08]">
@@ -1739,13 +1873,12 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
         <CollapsibleSection isOpen={!collapsed["printSettings"]}>
         <div className="space-y-4">
           <div className="space-y-2">
-            <div className="flex flex-col items-start gap-2 sm:flex-row sm:items-center sm:justify-between">
-              <span className="text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="min-w-0 truncate text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
                 顶部色彩条
-                <span className="hidden sm:inline">（自定义纯色或取自封面）</span>
               </span>
-              <div className="flex flex-wrap items-center gap-2">
-                <label className="relative flex cursor-pointer items-center gap-1.5">
+              <div className="flex shrink-0 flex-nowrap items-center gap-1.5">
+                <label className="am-glass-btn relative inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl px-2.5 text-[11px] font-medium whitespace-nowrap">
                   <span
                     className="h-3.5 w-3.5 shrink-0 rounded-full border border-black/15 dark:border-white/25"
                     style={{ backgroundColor: effectiveBarHex }}
@@ -1755,7 +1888,7 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
                     type="color"
                     value={effectiveBarHex}
                     onChange={(e) => setField("customBarColor", e.target.value.toUpperCase())}
-                    className="absolute inset-0 opacity-0 cursor-pointer"
+                    className="absolute inset-0 cursor-pointer opacity-0"
                   />
                 </label>
 
@@ -1763,14 +1896,14 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
                   <button
                     type="button"
                     onClick={() => setEyedropperOpen((v) => !v)}
-                    className={`inline-flex h-9 items-center gap-1 rounded-full px-3 text-xs font-medium transition-colors whitespace-nowrap ${
+                    className={`inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-xl px-2.5 text-xs font-medium transition-colors whitespace-nowrap ${
                       eyedropperOpen
                         ? "am-glass-btn-contrast"
                         : "am-glass-btn"
                     }`}
                   >
-                    <Pipette className="h-3.5 w-3.5" />
-                    <span>{eyedropperOpen ? "收起封面取色" : "封面上取色"}</span>
+                    <Pipette className="h-3.5 w-3.5 shrink-0" />
+                    <span>封面上取色</span>
                   </button>
                 )}
 
@@ -1778,10 +1911,11 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
                   <button
                     type="button"
                     onClick={() => setField("customBarColor", "")}
-                    className="am-glass-btn inline-flex h-9 items-center gap-1 rounded-full px-3 text-xs font-medium text-[#6E6E73] dark:text-[#98989D] whitespace-nowrap"
+                    title="恢复自动"
+                    aria-label="恢复自动"
+                    className="am-glass-btn inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-[#6E6E73] transition-colors hover:text-[#1D1D1F] dark:text-[#98989D] dark:hover:text-white"
                   >
-                    <RotateCcw className="h-3 w-3" />
-                    <span>恢复自动</span>
+                    <RotateCcw className="h-3.5 w-3.5" />
                   </button>
                 )}
               </div>
@@ -1799,7 +1933,7 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
                 >
                   <div className="mt-2 pt-1">
                     <div className="mb-2 flex items-center justify-between text-[11px] text-[#6E6E73] dark:text-[#98989D]">
-                      <span>在下方封面图上点击或拖拽即可实时取色</span>
+                      <span>在下方封面图上点击或拖拽松手即可取色</span>
                       {hoverSample && (
                         <span className="inline-flex items-center gap-1.5 font-mono text-[#1D1D1F] tabular-nums dark:text-[#F5F5F7]">
                           <span
@@ -1822,10 +1956,22 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
                           sampleCanvasAtPointer(e, pickingDragRef.current);
                         }}
                         onPointerUp={(e) => {
+                          if (pickingDragRef.current) {
+                            sampleCanvasAtPointer(e, true);
+                          }
                           pickingDragRef.current = false;
                           if (e.currentTarget.hasPointerCapture(e.pointerId)) {
                             e.currentTarget.releasePointerCapture(e.pointerId);
                           }
+                          setHoverSample(null);
+                          setEyedropperOpen(false);
+                        }}
+                        onPointerCancel={(e) => {
+                          pickingDragRef.current = false;
+                          if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                            e.currentTarget.releasePointerCapture(e.pointerId);
+                          }
+                          setHoverSample(null);
                         }}
                         onPointerLeave={() => {
                           if (!pickingDragRef.current) setHoverSample(null);

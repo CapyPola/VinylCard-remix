@@ -2,6 +2,7 @@ import {
   canSpineFitText,
   getCoverShadowSpec,
   getEffectiveCardDimensions,
+  groupTracksByCdDisc,
   groupTracksByVinylSide,
   isCdModuleVisible,
   isCustomTextModuleId,
@@ -10,6 +11,8 @@ import {
   normalizeLpModuleOrder,
   PAPER_STOCK_OPTIONS,
   PRINT_SIZE_OPTIONS,
+  resolveCdTrackColumns,
+  resolveCdTrackDisplayMode,
   resolveCoverArtCreditDisplay,
   resolveCoverRadiusPct,
   resolveCustomTextModule,
@@ -2024,9 +2027,46 @@ function renderCdFrontBodyFace(
     : [];
   const editionLineH = 10 * editionInfoScale * scale;
 
-  const isTwoColTracks = tracks.length >= 4;
+  const cdTrackMode = resolveCdTrackDisplayMode(card);
+  const cdTrackCols = resolveCdTrackColumns(card);
+  const isTwoColTracks = cdTrackCols === 2;
   const trackColW = isTwoColTracks ? (contentW - 8 * scale) / 2 : contentW;
+  const cdTrackWrapped = tracks.map((t) =>
+    measureCardLines({
+      mCtx,
+      text: t,
+      maxWidthScaled: trackColW,
+      scale,
+      fontWeight: 400,
+      fontSize1x: 7 * tracksScale,
+      lineHeight1x: 9.5 * tracksScale,
+      fontFamily: tracksFont,
+      tabularNums: true,
+      whiteSpace: "normal",
+    })
+  );
+  const cdDiscGroupsWrapped =
+    cdTrackMode === "by-disc"
+      ? groupTracksByCdDisc(tracks).map((g) => ({
+          discLabel: g.discLabel,
+          wrappedTracks: g.tracks.map((t) =>
+            measureCardLines({
+              mCtx,
+              text: t,
+              maxWidthScaled: trackColW,
+              scale,
+              fontWeight: 400,
+              fontSize1x: 7 * tracksScale,
+              lineHeight1x: 9.5 * tracksScale,
+              fontFamily: tracksFont,
+              tabularNums: true,
+              whiteSpace: "normal",
+            })
+          ),
+        }))
+      : [];
   const trackLineH = 9.5 * tracksScale * scale;
+  const discHeaderLineH = 9 * tracksScale * scale;
 
   const awardWrapped = awards.map((item) =>
     measureCardLines({
@@ -2390,52 +2430,124 @@ function renderCdFrontBodyFace(
 
         const cdTrackFontSizePx = 7 * tracksScale * scale;
         const cdTrackAlign = tracksAlign === "justify" ? "left" : tracksAlign;
-        ctx.font = `400 ${cdTrackFontSizePx}px ${tracksFont}`;
-        ctx.textBaseline = "middle";
-        if (isTwoColTracks) {
+        if (cdTrackMode === "by-disc") {
           const col2X = originX + padX + trackColW + 8 * scale;
-          for (let i = 0; i < tracks.length; i += 2) {
-            const leftText = truncateTextWithEllipsis(ctx, tracks[i], trackColW);
-            drawMeasuredLine({
-              ctx,
-              line: { text: leftText, domWidthPx: 0, isParagraphEnd: true },
-              x: originX + padX,
-              centerY: curY + trackLineH / 2,
-              maxWidth: trackColW,
-              scale,
-              fontSizePx: cdTrackFontSizePx,
-              align: cdTrackAlign,
-            });
-            if (tracks[i + 1]) {
-              const rightText = truncateTextWithEllipsis(ctx, tracks[i + 1], trackColW);
-              drawMeasuredLine({
+          cdDiscGroupsWrapped.forEach((group, gIdx) => {
+            if (group.discLabel) {
+              ctx.save();
+              ctx.globalAlpha = 0.7;
+              ctx.font = `700 ${6.5 * tracksScale * scale}px ${tracksFont}`;
+              setCtxLetterSpacing(ctx, 6.5 * tracksScale * 0.04 * scale);
+              drawHeadingText(
                 ctx,
-                line: { text: rightText, domWidthPx: 0, isParagraphEnd: true },
-                x: col2X,
-                centerY: curY + trackLineH / 2,
+                group.discLabel,
+                originX + padX,
+                curY + discHeaderLineH / 2,
+                contentW,
+                tracksAlign
+              );
+              setCtxLetterSpacing(ctx, 0);
+              ctx.restore();
+              curY += discHeaderLineH + 1.5 * scale;
+            }
+            ctx.font = `400 ${cdTrackFontSizePx}px ${tracksFont}`;
+            if (isTwoColTracks) {
+              for (let i = 0; i < group.wrappedTracks.length; i += 2) {
+                const leftLines = group.wrappedTracks[i] ?? [];
+                const rightLines = group.wrappedTracks[i + 1] ?? [];
+                drawAlignedLinesBlock({
+                  ctx,
+                  lines: leftLines,
+                  x: originX + padX,
+                  startY: curY,
+                  lineHeightPx: trackLineH,
+                  maxWidth: trackColW,
+                  scale,
+                  fontSizePx: cdTrackFontSizePx,
+                  align: cdTrackAlign,
+                });
+                if (rightLines.length > 0) {
+                  drawAlignedLinesBlock({
+                    ctx,
+                    lines: rightLines,
+                    x: col2X,
+                    startY: curY,
+                    lineHeightPx: trackLineH,
+                    maxWidth: trackColW,
+                    scale,
+                    fontSizePx: cdTrackFontSizePx,
+                    align: cdTrackAlign,
+                  });
+                }
+                curY += Math.max(leftLines.length, rightLines.length) * trackLineH;
+                if (i + 2 < group.wrappedTracks.length) curY += 1 * scale;
+              }
+            } else {
+              group.wrappedTracks.forEach((lines, tIdx) => {
+                curY = drawAlignedLinesBlock({
+                  ctx,
+                  lines,
+                  x: originX + padX,
+                  startY: curY,
+                  lineHeightPx: trackLineH,
+                  maxWidth: contentW,
+                  scale,
+                  fontSizePx: cdTrackFontSizePx,
+                  align: cdTrackAlign,
+                });
+                if (tIdx < group.wrappedTracks.length - 1) curY += 1 * scale;
+              });
+            }
+            if (gIdx < cdDiscGroupsWrapped.length - 1) curY += 5 * scale;
+          });
+        } else {
+          ctx.font = `400 ${cdTrackFontSizePx}px ${tracksFont}`;
+          if (isTwoColTracks) {
+            const col2X = originX + padX + trackColW + 8 * scale;
+            for (let i = 0; i < cdTrackWrapped.length; i += 2) {
+              const leftLines = cdTrackWrapped[i] ?? [];
+              const rightLines = cdTrackWrapped[i + 1] ?? [];
+              drawAlignedLinesBlock({
+                ctx,
+                lines: leftLines,
+                x: originX + padX,
+                startY: curY,
+                lineHeightPx: trackLineH,
                 maxWidth: trackColW,
                 scale,
                 fontSizePx: cdTrackFontSizePx,
                 align: cdTrackAlign,
               });
+              drawAlignedLinesBlock({
+                ctx,
+                lines: rightLines,
+                x: col2X,
+                startY: curY,
+                lineHeightPx: trackLineH,
+                maxWidth: trackColW,
+                scale,
+                fontSizePx: cdTrackFontSizePx,
+                align: cdTrackAlign,
+              });
+              curY += Math.max(leftLines.length, rightLines.length) * trackLineH;
+              if (i + 2 < cdTrackWrapped.length) curY += 1 * scale;
             }
-            curY += trackLineH + (i + 2 < tracks.length ? 1 * scale : 0);
-          }
-        } else {
-          tracks.forEach((t, tIdx) => {
-            const tClip = truncateTextWithEllipsis(ctx, t, contentW);
-            drawMeasuredLine({
-              ctx,
-              line: { text: tClip, domWidthPx: 0, isParagraphEnd: true },
-              x: originX + padX,
-              centerY: curY + trackLineH / 2,
-              maxWidth: contentW,
-              scale,
-              fontSizePx: cdTrackFontSizePx,
-              align: cdTrackAlign,
+          } else {
+            cdTrackWrapped.forEach((lines, tIdx) => {
+              curY = drawAlignedLinesBlock({
+                ctx,
+                lines,
+                x: originX + padX,
+                startY: curY,
+                lineHeightPx: trackLineH,
+                maxWidth: contentW,
+                scale,
+                fontSizePx: cdTrackFontSizePx,
+                align: cdTrackAlign,
+              });
+              if (tIdx < cdTrackWrapped.length - 1) curY += 1 * scale;
             });
-            curY += trackLineH + (tIdx < tracks.length - 1 ? 1 * scale : 0);
-          });
+          }
         }
         curY += 3 * scale;
         break;

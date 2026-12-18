@@ -227,10 +227,15 @@ function normalizeCard(c: VinylCardData): VinylCardData {
         ? parsedCredit.design
         : (c.coverArtCredit ?? "").replace(/^\*/, "").trim(),
     tracklist: Array.isArray(c.tracklist) ? c.tracklist : [],
-    lpTrackDisplayMode: c.lpTrackDisplayMode === "by-side" ? "by-side" : "sequential",
+    lpTrackDisplayMode: c.lpTrackDisplayMode === "sequential" ? "sequential" : "by-side",
     lpTrackColumns:
       c.lpTrackColumns === 1 || c.lpTrackColumns === 2
         ? c.lpTrackColumns
+        : undefined,
+    cdTrackDisplayMode: c.cdTrackDisplayMode === "by-disc" ? "by-disc" : "sequential",
+    cdTrackColumns:
+      c.cdTrackColumns === 1 || c.cdTrackColumns === 2
+        ? c.cdTrackColumns
         : undefined,
     showCdCover: c.showCdCover ?? true,
     showLpCover: c.showLpCover ?? true,

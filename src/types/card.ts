@@ -15,6 +15,7 @@ export type CoverShadowStyle = "none" | "soft" | "deep";
 export type SpineDisplayMode = "classic" | "solid";
 export type SpineTextColor = "ink" | "white";
 export type LpTrackDisplayMode = "sequential" | "by-side";
+export type CdTrackDisplayMode = "sequential" | "by-disc";
 
 export const LP_RECORD_GRADE_OPTIONS: Array<{
   value: string;
@@ -107,14 +108,14 @@ export const CARD_TEXT_MODULE_LABELS: Record<BuiltinCardTextModuleId, string> = 
   title: "专辑标题",
   personnel: "艺人 / 阵容",
   editionMeta: "版次与编号",
-  tagline: "加粗导语",
+  tagline: "一语定调",
   editionInfo: "版本信息",
   awards: "奖项 / 评价",
   tracks: "曲目列表",
   characteristics: "音乐特性",
-  coverCredit: "封面注释",
+  coverCredit: "封面美学",
   backPurchase: "背面购入记录",
-  moreAlbums: "更多专辑矩阵",
+  moreAlbums: "更多专辑",
   spine: "顶脊文字",
 };
 
@@ -432,17 +433,26 @@ export function resolveMetaColumnWidths(
 export function resolveLpTrackDisplayMode(
   card: Pick<VinylCardData, "lpTrackDisplayMode">
 ): LpTrackDisplayMode {
-  return card.lpTrackDisplayMode === "by-side" ? "by-side" : "sequential";
+  return card.lpTrackDisplayMode === "sequential" ? "sequential" : "by-side";
 }
 
 export function resolveLpTrackColumns(
   card: Pick<VinylCardData, "lpTrackColumns">,
-  trackCount: number
+  _trackCount?: number
 ): 1 | 2 {
-  if (card.lpTrackColumns === 1 || card.lpTrackColumns === 2) {
-    return card.lpTrackColumns;
-  }
-  return trackCount >= 6 ? 2 : 1;
+  return card.lpTrackColumns === 1 ? 1 : 2;
+}
+
+export function resolveCdTrackDisplayMode(
+  card: Pick<VinylCardData, "cdTrackDisplayMode">
+): CdTrackDisplayMode {
+  return card.cdTrackDisplayMode === "by-disc" ? "by-disc" : "sequential";
+}
+
+export function resolveCdTrackColumns(
+  card: Pick<VinylCardData, "cdTrackColumns">
+): 1 | 2 {
+  return card.cdTrackColumns === 1 ? 1 : 2;
 }
 
 export interface VinylSideGroup {
@@ -485,6 +495,137 @@ export function groupTracksByVinylSide(tracks: string[]): VinylSideGroup[] {
   return groups;
 }
 
+export interface CdDiscGroup {
+  discLabel: string;
+  tracks: string[];
+}
+
+export function groupTracksByCdDisc(tracks: string[]): CdDiscGroup[] {
+  const cleanTracks = tracks.filter((t) => t.trim().length > 0);
+  if (cleanTracks.length === 0) return [];
+
+  const standaloneHeaderPattern =
+    /^(?:DISC\s*(\d+)|CD\s*(\d+)|碟\s*(\d+)|第\s*(\d+)\s*碟)\s*[:：\-—.]*$/i;
+  const prefixedTrackPattern =
+    /^(?:(?:DISC|CD)\s*(\d+)\s*[-:：.]\s*\S+|D(\d+)\s*[-:：.]\s*\d+|(\d+)\s*-\s*\d{1,2}(?:[.\s:：\-]|$))/i;
+
+  const groups: CdDiscGroup[] = [];
+  let hasAnyMarker = false;
+
+  const getOrCreateGroup = (discNum: string) => {
+    const parsedNum = Number(discNum);
+    const discLabel = `DISC ${Number.isFinite(parsedNum) && parsedNum > 0 ? parsedNum : discNum}`;
+    let existing = groups.find((g) => g.discLabel === discLabel);
+    if (!existing) {
+      existing = { discLabel, tracks: [] };
+      groups.push(existing);
+    }
+    return existing;
+  };
+
+  for (const track of cleanTracks) {
+    const trimmed = track.trim();
+    const headerMatch = trimmed.match(standaloneHeaderPattern);
+    if (headerMatch) {
+      const discNum =
+        headerMatch[1] || headerMatch[2] || headerMatch[3] || headerMatch[4] || "";
+      if (discNum) {
+        hasAnyMarker = true;
+        getOrCreateGroup(discNum);
+        continue;
+      }
+    }
+
+    const prefixMatch = trimmed.match(prefixedTrackPattern);
+    const prefixNum = prefixMatch?.[1] || prefixMatch?.[2] || prefixMatch?.[3] || "";
+    if (prefixNum) {
+      hasAnyMarker = true;
+      getOrCreateGroup(prefixNum).tracks.push(track);
+    } else if (groups.length > 0) {
+      groups[groups.length - 1].tracks.push(track);
+    } else {
+      groups.push({ discLabel: "", tracks: [track] });
+    }
+  }
+
+  const nonEmptyGroups = groups.filter((g) => g.tracks.length > 0);
+  if (!hasAnyMarker) {
+    return [{ discLabel: "", tracks: cleanTracks }];
+  }
+  return nonEmptyGroups;
+}
+
+export interface CdDiscEditorBucket {
+  discNumber: number;
+  lines: string[];
+}
+
+const CD_STANDALONE_HEADER_RE =
+  /^(?:DISC\s*(\d+)|CD\s*(\d+)|碟\s*(\d+)|第\s*(\d+)\s*碟)\s*[:：\-—.]*$/i;
+const CD_PREFIXED_TRACK_RE =
+  /^(?:(?:DISC|CD)\s*(\d+)\s*[-:：.]\s*\S+|D(\d+)\s*[-:：.]\s*\d+|(\d+)\s*-\s*\d{1,2}(?:[.\s:：\-]|$))/i;
+
+export function isCdStandaloneDiscHeader(line: string): boolean {
+  return CD_STANDALONE_HEADER_RE.test(line.trim());
+}
+
+export function parseCdDiscEditorBuckets(tracklist: string[]): CdDiscEditorBucket[] {
+  const list = Array.isArray(tracklist) ? tracklist : [];
+  const hasStandalone = list.some((t) => CD_STANDALONE_HEADER_RE.test(t.trim()));
+
+  if (hasStandalone) {
+    const buckets: CdDiscEditorBucket[] = [];
+    for (const line of list) {
+      const trimmed = line.trim();
+      if (CD_STANDALONE_HEADER_RE.test(trimmed)) {
+        buckets.push({ discNumber: buckets.length + 1, lines: [] });
+      } else if (buckets.length > 0) {
+        buckets[buckets.length - 1].lines.push(line);
+      } else if (trimmed.length > 0) {
+        buckets.push({ discNumber: 1, lines: [line] });
+      }
+    }
+    return buckets.length > 0 ? buckets : [{ discNumber: 1, lines: [] }];
+  }
+
+  const hasPrefixed = list.some((t) => CD_PREFIXED_TRACK_RE.test(t.trim()));
+  if (hasPrefixed) {
+    const byNum = new Map<number, string[]>();
+    const order: number[] = [];
+    for (const line of list) {
+      const trimmed = line.trim();
+      const m = trimmed.match(CD_PREFIXED_TRACK_RE);
+      const rawNum = m?.[1] || m?.[2] || m?.[3] || "";
+      const num = rawNum ? Number(rawNum) : order[order.length - 1] ?? 1;
+      const discNum = Number.isFinite(num) && num > 0 ? num : 1;
+      if (!byNum.has(discNum)) {
+        byNum.set(discNum, []);
+        order.push(discNum);
+      }
+      byNum.get(discNum)!.push(line);
+    }
+    if (order.length > 0) {
+      return order.map((n, idx) => ({
+        discNumber: idx + 1,
+        lines: byNum.get(n) ?? [],
+      }));
+    }
+  }
+
+  return [{ discNumber: 1, lines: [...list] }];
+}
+
+export function serializeCdDiscEditorBuckets(buckets: CdDiscEditorBucket[]): string[] {
+  if (buckets.length <= 1) {
+    return buckets[0]?.lines ?? [];
+  }
+  const out: string[] = [];
+  buckets.forEach((b, idx) => {
+    out.push(`Disc ${idx + 1}`, ...b.lines);
+  });
+  return out;
+}
+
 export interface VinylCardData {
   id: string;
   genre: string;
@@ -510,6 +651,8 @@ export interface VinylCardData {
   tracklist: string[];
   lpTrackDisplayMode?: LpTrackDisplayMode;
   lpTrackColumns?: 1 | 2;
+  cdTrackDisplayMode?: CdTrackDisplayMode;
+  cdTrackColumns?: 1 | 2;
   musicalCharacteristics: string[];
   coverArtCredit: string;
   coverArtIllustration?: string;
@@ -1411,6 +1554,8 @@ export const BLANK_CARD: VinylCardData = {
   editionInfo: "在此填写唱片的压片版本、母带重刻工艺或装帧特点。",
   awardsAndReviews: ["媒体或榜单评价: 评分与简短引语"],
   tracklist: ["A1. 曲目名称", "A2. 曲目名称"],
+  lpTrackDisplayMode: "by-side",
+  lpTrackColumns: 2,
   musicalCharacteristics: [
     "在此撰写专辑的创作背景、录音阵容及曲风特点。",
   ],
@@ -1461,6 +1606,8 @@ export const BLANK_CD_CARD: VinylCardData = {
   editionInfo: "首版 CD ·  jewel case 装帧",
   awardsAndReviews: [],
   tracklist: ["1. Track One", "2. Track Two", "3. Track Three", "4. Track Four"],
+  cdTrackDisplayMode: "sequential",
+  cdTrackColumns: 2,
   musicalCharacteristics: [],
   coverArtIllustration: "",
   coverArtPhotography: "",

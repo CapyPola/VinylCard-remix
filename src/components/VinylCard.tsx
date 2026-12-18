@@ -5,6 +5,7 @@ import {
   canSpineFitText,
   getCoverShadowSpec,
   getEffectiveCardDimensions,
+  groupTracksByCdDisc,
   groupTracksByVinylSide,
   isCdModuleVisible,
   isCustomTextModuleId,
@@ -12,6 +13,8 @@ import {
   normalizeCdModuleOrder,
   normalizeLpModuleOrder,
   PAPER_STOCK_OPTIONS,
+  resolveCdTrackColumns,
+  resolveCdTrackDisplayMode,
   resolveCoverArtCreditDisplay,
   resolveCoverRadiusPct,
   resolveCustomTextModule,
@@ -1670,6 +1673,11 @@ export const VinylCard: React.FC<VinylCardProps> = ({
     const coverCreditScale = getModuleScale("coverCredit");
     const moreAlbumsScale = getModuleScale("moreAlbums");
 
+    const cdTrackDisplayMode = resolveCdTrackDisplayMode(card);
+    const cdTrackCols = resolveCdTrackColumns(card);
+    const cdDiscGroups =
+      cdTrackDisplayMode === "by-disc" ? groupTracksByCdDisc(tracks) : [];
+
     const cdContentW = dims.widthPxPreview - 24;
     const cdDividerOffsetX = cdContentW * metaCols.leftRatio;
     const cdLeftColW = hasRightColumn ? cdDividerOffsetX - 8 : cdContentW;
@@ -1772,6 +1780,7 @@ export const VinylCard: React.FC<VinylCardProps> = ({
         case "tracks": {
           const tracksAlign = getModuleAlign("tracks");
           const trackItemAlign = tracksAlign === "justify" ? "left" : tracksAlign;
+          const cdTrackColW = cdTrackCols === 2 ? (cdContentW - 8) / 2 : cdContentW;
           return (
             <div key="tracks">
               <div
@@ -1790,27 +1799,83 @@ export const VinylCard: React.FC<VinylCardProps> = ({
                 >
                   曲目列表
                 </div>
-                <ul
-                  className={`tabular-nums ${
-                    tracks.length >= 4
-                      ? "grid grid-cols-2 gap-x-[8px] gap-y-[1px]"
-                      : "space-y-[1px]"
-                  }`}
-                  style={{
-                    fontSize: `${7 * tracksScale}px`,
-                    lineHeight: `${9.5 * tracksScale}px`,
-                  }}
-                >
-                  {tracks.map((track, idx) => (
-                    <li
-                      key={idx}
-                      className="truncate"
-                      style={{ textAlign: trackItemAlign }}
-                    >
-                      {track}
-                    </li>
-                  ))}
-                </ul>
+                {cdTrackDisplayMode === "by-disc" ? (
+                  <div
+                    className="space-y-[5px] tabular-nums"
+                    style={{
+                      fontSize: `${7 * tracksScale}px`,
+                      lineHeight: `${9.5 * tracksScale}px`,
+                    }}
+                  >
+                    {cdDiscGroups.map((group, gIdx) => (
+                      <div key={group.discLabel || `disc-${gIdx}`} className="min-w-0">
+                        {group.discLabel && (
+                          <div
+                            className="mb-[1.5px] font-bold tracking-[0.04em] opacity-70"
+                            style={{
+                              fontSize: `${6.5 * tracksScale}px`,
+                              lineHeight: `${9 * tracksScale}px`,
+                              textAlign: resolveHeadingAlign(tracksAlign),
+                            }}
+                          >
+                            {group.discLabel}
+                          </div>
+                        )}
+                        <ul
+                          className={
+                            cdTrackCols === 2
+                              ? "grid grid-cols-2 gap-x-[8px] gap-y-[1px]"
+                              : "space-y-[1px]"
+                          }
+                        >
+                          {group.tracks.map((track, tIdx) => (
+                            <KinsokuText
+                              key={tIdx}
+                              as="li"
+                              text={track}
+                              fontFamily={getModuleFont("tracks")}
+                              fontSizePx={7 * tracksScale}
+                              lineHeightPx={9.5 * tracksScale}
+                              fontWeight={400}
+                              tabularNums
+                              whiteSpace="normal"
+                              align={trackItemAlign}
+                              explicitWidthPx={cdTrackColW}
+                            />
+                          ))}
+                        </ul>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <ul
+                    className={`tabular-nums ${
+                      cdTrackCols === 2
+                        ? "grid grid-cols-2 gap-x-[8px] gap-y-[1px]"
+                        : "space-y-[1px]"
+                    }`}
+                    style={{
+                      fontSize: `${7 * tracksScale}px`,
+                      lineHeight: `${9.5 * tracksScale}px`,
+                    }}
+                  >
+                    {tracks.map((track, idx) => (
+                      <KinsokuText
+                        key={idx}
+                        as="li"
+                        text={track}
+                        fontFamily={getModuleFont("tracks")}
+                        fontSizePx={7 * tracksScale}
+                        lineHeightPx={9.5 * tracksScale}
+                        fontWeight={400}
+                        tabularNums
+                        whiteSpace="normal"
+                        align={trackItemAlign}
+                        explicitWidthPx={cdTrackColW}
+                      />
+                    ))}
+                  </ul>
+                )}
               </div>
               {dividerEl}
             </div>

@@ -151,10 +151,15 @@ function sanitizeImportedCard(raw: Partial<VinylCardData>): VinylCardData {
       ? raw.awardsAndReviews.map(String)
       : [],
     tracklist: Array.isArray(raw.tracklist) ? raw.tracklist.map(String) : [],
-    lpTrackDisplayMode: raw.lpTrackDisplayMode === "by-side" ? "by-side" : "sequential",
+    lpTrackDisplayMode: raw.lpTrackDisplayMode === "sequential" ? "sequential" : "by-side",
     lpTrackColumns:
       raw.lpTrackColumns === 1 || raw.lpTrackColumns === 2
         ? raw.lpTrackColumns
+        : undefined,
+    cdTrackDisplayMode: raw.cdTrackDisplayMode === "by-disc" ? "by-disc" : "sequential",
+    cdTrackColumns:
+      raw.cdTrackColumns === 1 || raw.cdTrackColumns === 2
+        ? raw.cdTrackColumns
         : undefined,
     musicalCharacteristics: Array.isArray(raw.musicalCharacteristics)
       ? raw.musicalCharacteristics.map(String)
