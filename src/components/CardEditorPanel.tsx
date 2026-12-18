@@ -557,6 +557,9 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
         awardsAndReviews?: string[];
         tracklist?: string[];
         musicalCharacteristics?: string[];
+        coverIllustration?: string;
+        coverPhotography?: string;
+        coverDesign?: string;
         coverArtNote?: string;
       };
 
@@ -606,6 +609,15 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
           BLANK_CARD.musicalCharacteristics,
           BLANK_CD_CARD.musicalCharacteristics
         );
+      const canFillCoverIllust =
+        aiOverwrite ||
+        isBlankOrStarterText(illustrationVal, BLANK_CARD.coverArtIllustration ?? "", "");
+      const canFillCoverPhoto =
+        aiOverwrite ||
+        isBlankOrStarterText(photographyVal, BLANK_CARD.coverArtPhotography ?? "摄影师", "");
+      const canFillCoverDesign =
+        aiOverwrite ||
+        isBlankOrStarterText(designVal, BLANK_CARD.coverArtDesign ?? "设计师", "");
       const canFillCoverNote =
         aiOverwrite ||
         isBlankOrStarterText(
@@ -620,6 +632,9 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
         canFillAwards ||
         canFillTracks ||
         canFillChars ||
+        canFillCoverIllust ||
+        canFillCoverPhoto ||
+        canFillCoverDesign ||
         canFillCoverNote;
 
       const fillTagline = Boolean(data.tagline && canFillTagline);
@@ -635,6 +650,9 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
           data.musicalCharacteristics.length > 0 &&
           canFillChars
       );
+      const fillCoverIllust = Boolean(data.coverIllustration && canFillCoverIllust);
+      const fillCoverPhoto = Boolean(data.coverPhotography && canFillCoverPhoto);
+      const fillCoverDesign = Boolean(data.coverDesign && canFillCoverDesign);
       const fillCoverNote = Boolean(data.coverArtNote && canFillCoverNote);
 
       const updatedCount = [
@@ -643,24 +661,67 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
         fillAwards,
         fillTracks,
         fillChars,
+        fillCoverIllust || fillCoverPhoto || fillCoverDesign,
         fillCoverNote,
       ].filter(Boolean).length;
 
       if (updatedCount > 0) {
-        onChange((prev) => ({
-          ...prev,
-          ...(fillTagline && data.tagline ? { tagline: data.tagline } : {}),
-          ...(fillEditionInfo && data.editionInfo ? { editionInfo: data.editionInfo } : {}),
-          ...(fillAwards && data.awardsAndReviews
-            ? { awardsAndReviews: data.awardsAndReviews }
-            : {}),
-          ...(fillTracks && data.tracklist ? { tracklist: data.tracklist } : {}),
-          ...(fillChars && data.musicalCharacteristics
-            ? { musicalCharacteristics: data.musicalCharacteristics }
-            : {}),
-          ...(fillCoverNote && data.coverArtNote ? { coverArtNote: data.coverArtNote } : {}),
-          updatedAt: Date.now(),
-        }));
+        onChange((prev) => {
+          const parsedPrev = parseLegacyCoverArtCredit(prev.coverArtCredit);
+          const curIllust =
+            prev.coverArtIllustration !== undefined
+              ? prev.coverArtIllustration
+              : parsedPrev.matched
+                ? parsedPrev.illustration
+                : "";
+          const curPhoto =
+            prev.coverArtPhotography !== undefined
+              ? prev.coverArtPhotography
+              : parsedPrev.matched
+                ? parsedPrev.photography
+                : "";
+          const curDesign =
+            prev.coverArtDesign !== undefined
+              ? prev.coverArtDesign
+              : parsedPrev.matched
+                ? parsedPrev.design
+                : prev.coverArtCredit.replace(/^\*/, "").trim();
+
+          const nextIllust =
+            fillCoverIllust && data.coverIllustration ? data.coverIllustration : curIllust;
+          const nextPhoto =
+            fillCoverPhoto && data.coverPhotography ? data.coverPhotography : curPhoto;
+          const nextDesign =
+            fillCoverDesign && data.coverDesign ? data.coverDesign : curDesign;
+          const hasCreditChange = fillCoverIllust || fillCoverPhoto || fillCoverDesign;
+
+          return {
+            ...prev,
+            ...(fillTagline && data.tagline ? { tagline: data.tagline } : {}),
+            ...(fillEditionInfo && data.editionInfo ? { editionInfo: data.editionInfo } : {}),
+            ...(fillAwards && data.awardsAndReviews
+              ? { awardsAndReviews: data.awardsAndReviews }
+              : {}),
+            ...(fillTracks && data.tracklist ? { tracklist: data.tracklist } : {}),
+            ...(fillChars && data.musicalCharacteristics
+              ? { musicalCharacteristics: data.musicalCharacteristics }
+              : {}),
+            ...(hasCreditChange
+              ? {
+                  coverArtIllustration: nextIllust,
+                  coverArtPhotography: nextPhoto,
+                  coverArtDesign: nextDesign,
+                  coverArtCredit: formatCoverArtCreditParts({
+                    illustration: nextIllust,
+                    photography: nextPhoto,
+                    design: nextDesign,
+                  }),
+                }
+              : {}),
+            ...(fillCoverNote && data.coverArtNote ? { coverArtNote: data.coverArtNote } : {}),
+            updatedAt: Date.now(),
+          };
+        });
       }
 
       const sources = Array.isArray(data.matchedSources) ? data.matchedSources.filter(Boolean) : [];

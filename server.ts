@@ -30,6 +30,10 @@ interface ResolvedAlbumPayload {
   format: string;
   notes: string;
   coverArtCredit: string;
+  coverIllustration?: string;
+  coverPhotography?: string;
+  coverDesign?: string;
+  productionCredits?: string;
   coverUrl: string;
   allImages: string[];
   tracklist: string[];
@@ -491,18 +495,45 @@ async function lookupDiscogsRelease(id: string): Promise<ResolvedAlbumPayload | 
     })
     .map((ea) => ea.name.replace(/\s*\(\d+\)$/, ""));
 
-  const coverDesigners = (rel.extraartists ?? [])
-    .filter((ea) => {
-      const role = (ea.role ?? "").toLowerCase();
-      return (
-        role.includes("design") ||
-        role.includes("cover") ||
-        role.includes("art") ||
-        role.includes("paint") ||
-        role.includes("photo")
-      );
-    })
-    .map((ea) => `${ea.role}: ${ea.name.replace(/\s*\(\d+\)$/, "")}`);
+  const coverIllustNames: string[] = [];
+  const coverPhotoNames: string[] = [];
+  const coverDesignNames: string[] = [];
+  const coverDesigners: string[] = [];
+  const prodCreditParts: string[] = [];
+
+  for (const ea of rel.extraartists ?? []) {
+    const role = (ea.role ?? "").trim();
+    const roleLower = role.toLowerCase();
+    const person = ea.name.replace(/\s*\(\d+\)$/, "").trim();
+    if (!person) continue;
+
+    if (/illustrat|paint|draw|cover art/i.test(roleLower) && !/photo|design/i.test(roleLower)) {
+      if (!coverIllustNames.includes(person)) coverIllustNames.push(person);
+    }
+    if (/photo/i.test(roleLower)) {
+      if (!coverPhotoNames.includes(person)) coverPhotoNames.push(person);
+    }
+    if (/design|art direction|layout|sleeve|typography/i.test(roleLower)) {
+      if (!coverDesignNames.includes(person)) coverDesignNames.push(person);
+    }
+    if (
+      roleLower.includes("design") ||
+      roleLower.includes("cover") ||
+      roleLower.includes("art") ||
+      roleLower.includes("paint") ||
+      roleLower.includes("photo")
+    ) {
+      coverDesigners.push(`${role}: ${person}`);
+    }
+    if (
+      /produc|arrang|compos|music by|lyrics|written|orchestr|conduct|mixed|master/i.test(
+        roleLower
+      )
+    ) {
+      const entry = `${role}: ${person}`;
+      if (!prodCreditParts.includes(entry)) prodCreditParts.push(entry);
+    }
+  }
 
   const uniquePersonnel = Array.from(new Set([...mainArtists, ...musicians])).slice(0, 8);
   const primaryImage =
@@ -520,7 +551,7 @@ async function lookupDiscogsRelease(id: string): Promise<ResolvedAlbumPayload | 
     source: "discogs",
     title: rel.title,
     artist: mainArtists.join(" / "),
-    genre: [...(rel.genres ?? []), ...(rel.styles ?? [])].slice(0, 2).join(" / "),
+    genre: [...(rel.genres ?? []), ...(rel.styles ?? [])].slice(0, 3).join(" / "),
     personnel: uniquePersonnel.join(" / "),
     originalLabel,
     originalYear,
@@ -532,6 +563,10 @@ async function lookupDiscogsRelease(id: string): Promise<ResolvedAlbumPayload | 
     format: formatDesc,
     notes: rel.notes ?? formatDesc,
     coverArtCredit: coverDesigners.join("   "),
+    coverIllustration: coverIllustNames.slice(0, 3).join(" / "),
+    coverPhotography: coverPhotoNames.slice(0, 3).join(" / "),
+    coverDesign: coverDesignNames.slice(0, 3).join(" / "),
+    productionCredits: prodCreditParts.slice(0, 12).join("; "),
     coverUrl: primaryImage,
     allImages: (rel.images ?? []).map((i) => i.uri),
     tracklist: (rel.tracklist ?? []).map((t) => `${t.position ? `${t.position} ` : ""}${t.title}`),
@@ -940,6 +975,11 @@ async function startServer() {
     verifiedFormat: string;
     verifiedNotes: string;
     verifiedCoverCredit: string;
+    verifiedCoverIllustration: string;
+    verifiedCoverPhotography: string;
+    verifiedCoverDesign: string;
+    verifiedProductionCredits: string;
+    verifiedWikipediaExtract: string;
     verifiedTracklist: string[];
     tracklistSource: string;
   }
@@ -1368,21 +1408,156 @@ async function startServer() {
       }
     };
 
-    const [mbRes, itunesRes, deezerRes, discogsRes] = await Promise.allSettled([
+    const lookupWikipediaGrounded = async (): Promise<{
+      source: string;
+      extract: string;
+    } | null> => {
+      const hasKana = /[\u3040-\u30FF]/.test(`${cleanTitle} ${primaryArtist}`);
+      const hasCjk = /[\u4E00-\u9FFF]/.test(`${cleanTitle} ${primaryArtist}`);
+      const langs = hasKana
+        ? ["ja", "en", "zh"]
+        : hasCjk
+          ? ["zh", "ja", "en"]
+          : ["en", "ja", "zh"];
+
+      const queryVariants = Array.from(
+        new Set(
+          [
+            [primaryArtist, titleVariants[1] || cleanTitle].filter(Boolean).join(" ").trim(),
+            [primaryArtist, cleanTitle].filter(Boolean).join(" ").trim(),
+            primaryArtist ? `${cleanTitle} ${primaryArtist} album` : "",
+          ].filter(Boolean)
+        )
+      ).slice(0, 2);
+
+      const searchOneLang = async (
+        lang: string
+      ): Promise<{ source: string; extract: string; score: number } | null> => {
+        for (const q of queryVariants) {
+          try {
+            const searchResp = await fetchWithTimeout(
+              `https://${lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
+                q
+              )}&srlimit=5&format=json&origin=*`,
+              { headers: { "User-Agent": MUSICBRAINZ_USER_AGENT, Accept: "application/json" } },
+              3800
+            );
+            if (!searchResp.ok) continue;
+            const sData = (await searchResp.json()) as {
+              query?: {
+                search?: Array<{ pageid: number; title: string; snippet?: string }>;
+              };
+            };
+            const hits = sData.query?.search ?? [];
+            let bestHit: { pageid: number; title: string; score: number } | null = null;
+            for (const hit of hits) {
+              const snippetClean = (hit.snippet ?? "").replace(/<[^>]+>/g, " ");
+              const combined = normalizeMusicKey(`${hit.title} ${snippetClean}`);
+              const hitTitleNorm = normalizeMusicKey(hit.title);
+              let titleMatch = false;
+              for (const tv of titleVariants) {
+                const tvNorm = normalizeMusicKey(tv);
+                if (tvNorm.length >= 2 && (hitTitleNorm.includes(tvNorm) || combined.includes(tvNorm))) {
+                  titleMatch = true;
+                  break;
+                }
+              }
+              if (!titleMatch) continue;
+
+              const artistHit = queryArtists.some((qa) => {
+                const qaNorm = normalizeMusicKey(qa);
+                return qaNorm.length >= 2 && combined.includes(qaNorm);
+              });
+              const albumHint = /album|アルバム|专辑|專輯|レコード|シングル|スタジオ/i.test(
+                `${hit.title} ${snippetClean}`
+              );
+              if (!artistHit && !albumHint) continue;
+
+              let score = 50;
+              if (artistHit) score += 45;
+              if (albumHint) score += 20;
+              if (lang === "ja" && hasKana) score += 10;
+              if (!bestHit || score > bestHit.score) {
+                bestHit = { pageid: hit.pageid, title: hit.title, score };
+              }
+            }
+
+            if (!bestHit) continue;
+            const extResp = await fetchWithTimeout(
+              `https://${lang}.wikipedia.org/w/api.php?action=query&prop=extracts&exintro=false&explaintext=true&exchars=2400&pageids=${bestHit.pageid}&format=json&origin=*`,
+              { headers: { "User-Agent": MUSICBRAINZ_USER_AGENT, Accept: "application/json" } },
+              3800
+            );
+            if (!extResp.ok) continue;
+            const extData = (await extResp.json()) as {
+              query?: { pages?: Record<string, { title?: string; extract?: string }> };
+            };
+            const page = extData.query?.pages?.[String(bestHit.pageid)];
+            const extract = (page?.extract ?? "").trim();
+            if (!extract) continue;
+
+            const extNorm = normalizeMusicKey(extract);
+            const verifiedArtistInBody =
+              queryArtists.length === 0 ||
+              queryArtists.some((qa) => {
+                const qaNorm = normalizeMusicKey(qa);
+                return qaNorm.length >= 2 && extNorm.includes(qaNorm);
+              });
+            const verifiedMusicBody =
+              /album|アルバム|专辑|專輯|収録曲|オリコン|oricon|billboard|トラック|ディスコグラフィ|single|studio/i.test(
+                extract
+              );
+            if (!verifiedArtistInBody && !verifiedMusicBody) continue;
+
+            return {
+              source: `Wikipedia (${lang.toUpperCase()})`,
+              extract: `条目：《${page?.title ?? bestHit.title}》\n${extract.slice(0, 2200)}`,
+              score: bestHit.score,
+            };
+          } catch {
+            // continue to next query variant
+          }
+        }
+        return null;
+      };
+
+      const settled = await Promise.allSettled(langs.slice(0, 2).map((l) => searchOneLang(l)));
+      const valid = settled
+        .map((r) => (r.status === "fulfilled" ? r.value : null))
+        .filter((v): v is { source: string; extract: string; score: number } => Boolean(v))
+        .sort((a, b) => b.score - a.score);
+
+      if (valid[0]) {
+        return { source: valid[0].source, extract: valid[0].extract };
+      }
+      if (langs[2]) {
+        const third = await searchOneLang(langs[2]);
+        if (third) return { source: third.source, extract: third.extract };
+      }
+      return null;
+    };
+
+    const [mbRes, itunesRes, deezerRes, discogsRes, wikiRes] = await Promise.allSettled([
       lookupMusicBrainzGrounded(),
       lookupItunesGrounded(),
       lookupDeezerGrounded(),
       lookupDiscogsGrounded(),
+      lookupWikipediaGrounded(),
     ]);
 
     const mb = mbRes.status === "fulfilled" ? mbRes.value : null;
     const itunes = itunesRes.status === "fulfilled" ? itunesRes.value : null;
     const deezer = deezerRes.status === "fulfilled" ? deezerRes.value : null;
     const discogs = discogsRes.status === "fulfilled" ? discogsRes.value : null;
+    const wiki = wikiRes.status === "fulfilled" ? wikiRes.value : null;
 
-    const matchedSources = [discogs?.source, mb?.source, itunes?.source, deezer?.source].filter(
-      (s): s is string => Boolean(s)
-    );
+    const matchedSources = [
+      discogs?.source,
+      mb?.source,
+      itunes?.source,
+      deezer?.source,
+      wiki?.source,
+    ].filter((s): s is string => Boolean(s));
 
     const orderedPayloads = [discogs?.payload, mb?.payload, itunes?.payload, deezer?.payload].filter(
       (p): p is ResolvedAlbumPayload => Boolean(p)
@@ -1457,6 +1632,11 @@ async function startServer() {
       verifiedFormat: pickFirst((p) => p.format),
       verifiedNotes: pickFirst((p) => p.notes),
       verifiedCoverCredit: pickFirst((p) => p.coverArtCredit),
+      verifiedCoverIllustration: pickFirst((p) => p.coverIllustration ?? ""),
+      verifiedCoverPhotography: pickFirst((p) => p.coverPhotography ?? ""),
+      verifiedCoverDesign: pickFirst((p) => p.coverDesign ?? ""),
+      verifiedProductionCredits: pickFirst((p) => p.productionCredits ?? ""),
+      verifiedWikipediaExtract: wiki?.extract ?? "",
       verifiedTracklist,
       tracklistSource,
     };
@@ -1588,13 +1768,13 @@ async function startServer() {
 
     const dbLines = [
       grounded.matchedSources.length > 0
-        ? `已匹配公开曲库：${grounded.matchedSources.join("、")}`
-        : "已匹配公开曲库：无确切匹配记录",
-      grounded.verifiedTitle ? `数据库专辑名：${grounded.verifiedTitle}` : "",
-      grounded.verifiedArtist ? `数据库主要艺人：${grounded.verifiedArtist}` : "",
-      grounded.verifiedGenre ? `数据库流派标签：${grounded.verifiedGenre}` : "",
+        ? `已检索到的权威参考来源：${grounded.matchedSources.join("、")}`
+        : "已检索到的权威参考来源：无直接匹配条目",
+      grounded.verifiedTitle ? `标准专辑名：${grounded.verifiedTitle}` : "",
+      grounded.verifiedArtist ? `主要艺人：${grounded.verifiedArtist}` : "",
+      grounded.verifiedGenre ? `参考流派/风格：${grounded.verifiedGenre}` : "",
       grounded.verifiedOriginalLabel || grounded.verifiedOriginalYear || grounded.verifiedRegion
-        ? `数据库发行信息：${[
+        ? `参考首版发行：${[
             grounded.verifiedOriginalLabel,
             grounded.verifiedOriginalYear,
             grounded.verifiedRegion,
@@ -1603,48 +1783,64 @@ async function startServer() {
             .join(" / ")}`
         : "",
       grounded.verifiedReissueLabel || grounded.verifiedReissueYear
-        ? `数据库再版信息：${[grounded.verifiedReissueLabel, grounded.verifiedReissueYear]
+        ? `参考再版信息：${[grounded.verifiedReissueLabel, grounded.verifiedReissueYear]
             .filter(Boolean)
             .join(" / ")}`
         : "",
-      grounded.verifiedCatno ? `数据库唱片编号：${grounded.verifiedCatno}` : "",
-      grounded.verifiedFormat ? `数据库媒介规格：${grounded.verifiedFormat}` : "",
-      grounded.verifiedCoverCredit ? `数据库封面设计署名：${grounded.verifiedCoverCredit}` : "",
-      grounded.verifiedNotes ? `数据库附注：${grounded.verifiedNotes.slice(0, 500)}` : "",
+      grounded.verifiedCatno ? `核验唱片编号：${grounded.verifiedCatno}` : "",
+      grounded.verifiedFormat ? `核验媒介规格：${grounded.verifiedFormat}` : "",
+      grounded.verifiedProductionCredits
+        ? `核验词曲与制作班底：${grounded.verifiedProductionCredits}`
+        : "",
+      grounded.verifiedCoverCredit ? `核验封面设计署名：${grounded.verifiedCoverCredit}` : "",
+      grounded.verifiedNotes ? `版次附注：${grounded.verifiedNotes.slice(0, 400)}` : "",
+      grounded.verifiedWikipediaExtract
+        ? `百科史料摘录（仅用于提炼史实，严禁照抄或输出网站链接）：\n${grounded.verifiedWikipediaExtract}`
+        : "",
       grounded.verifiedTracklist.length > 0
-        ? `已核验官方曲目列表（来源：${grounded.tracklistSource}，共 ${grounded.verifiedTracklist.length} 条）：\n${grounded.verifiedTracklist.join("\n")}`
-        : "已核验官方曲目列表：未检索到确切曲目",
+        ? `已核验官方曲目列表（${grounded.tracklistSource}，共 ${grounded.verifiedTracklist.length} 条）：\n${grounded.verifiedTracklist.join("\n")}`
+        : "已核验官方曲目列表：暂未匹配到",
     ].filter(Boolean);
 
     const systemPrompt = [
-      "你是一位极其严谨的资深黑胶与 CD 唱片档案编辑，负责为唱片收藏卡撰写准确、扎实、出版物水准的中文导聆文案。",
-      "核心准则：",
-      "1. 只返回合法 JSON 对象，不要输出额外解释或 Markdown 星号/井号。",
-      "2. 紧扣用户所填专辑与艺人身份，结合 [数据库核验资料] 客观撰写，严禁将其他专辑的歌名、榜单或背景张冠李戴。",
-      "3. 【一语定调 tagline】（必写）：20-45字，凝练概括该专辑的音乐定位、年代气质与听觉辨识度。",
-      "4. 【版本信息 editionInfo】（必写）：依据用户填的首版/再版厂牌、年份、地区、唱片编号和 [数据库核验资料] 中的媒介规格，写 1 段清晰准确的版次说明；未核实的克重、刻片工艺或母带师姓名切勿凭空编造。",
-      "5. 【奖项/评价 awardsAndReviews】：若确知真实的榜单成绩（如 Oricon / Billboard 最高名次）、行业奖项或权威评价，列出 1-3 条；若偏小众或完全不确定，返回空数组 []，勿编造虚假打分。",
-      "6. 【曲目列表 tracklist】：",
+      "你是一位资深黑胶唱片店店主兼音乐档案编辑，擅长撰写简洁、克制、有实体唱片质感、信息密度高的中文卡片导聆文案（风格类似日本《Record Collectors' Magazine》或豆瓣资深乐迷手写卡片）。",
+      "",
+      "【绝对禁令——违反任一条即视为不合格】",
+      "- 严禁输出任何网址 URL、超链接、Markdown 引用链接（如 `([xxx](https://...))`、`[xxx](http...)`）、`utm_source` 或来源网站域名。",
+      "- 严禁出现“数据库”“百科”“据检索”“参考资料显示”“未核实”等字样（例如禁止写“数据库亦写作 28AH 2104”）。",
+      "- 严禁假大空的 AI 腔套话与看歌名凑字数！例如严禁写“聆听时可以留意伴奏如何衬托这种唱法”“为这组……提供了清晰的叙事线索”“从曲名看……”“交织出独特的听觉体验”“令人回味无穷”等废话，也不要逐首按 A1→A2→B1 把曲目单再念一遍。",
+      "- 只返回纯正合法的 JSON 对象，不要输出 Markdown 代码块标记以外的多余文本。",
+      "",
+      "【各字段撰写标准】",
+      "1. tagline（必写，18-38字）：像贴在唱片塑封袋上的手写推荐小卡片，用一句话点破这张唱片在艺人创作序列中的位置、黄金班底或最抓人的音乐气质。",
+      "2. editionInfo（必写，1段 45-105字）：结合用户填的厂牌、年份、地区、编号与核验规格，自然写出这份藏品的版次特征（如日本首版黑胶 LP、12寸 33⅓ 转压片、随附侧标/歌词内页或重刻再版说明）。不要复述“共几首歌/A面几首B面几首”，未确认的刻片师与克重不要瞎编。",
+      "3. awardsAndReviews（数组 1-3 条，尽量写出真实资料）：优先填入可确认的榜单成绩（如 Oricon 专辑榜/Billboard 最高排名）、销量/认证、行业奖项或权威媒体/乐评代表性评语（每条 12-38 字，不写网址）。仅当该唱片极其冷门且参考资料和认知中均无任何榜单/评价记录时，才返回 []。",
+      "4. tracklist（数组）：",
       grounded.verifiedTracklist.length > 0
-        ? "   - 已提供 [已核验官方曲目列表]，请原封不动保留该列表，严禁增删或改写歌名。"
-        : "   - 未检索到官方曲目时，仅在你 100% 确知完整曲目才填写；若无法确定完整歌单，必须返回空数组 []，严禁编造或拼凑其他专辑曲目。",
-      "7. 【音乐特性与背景 musicalCharacteristics】（必写）：撰写 2-3 段有信息量的音乐分析与背景介绍（编曲配器、声线/演奏特点、时代流派语境），严禁引用未收录在本专里的虚假曲目或错标“第几张专辑”。",
-      "8. 【封面美学 coverArtNote】：",
+        ? "   - 已提供已核验官方曲目列表，请原封不动原样保留，不得增删或改名。"
+        : "   - 若你确知完整曲目，按 A1/B1 或 1./2. 列出；若不确定完整歌单，返回 []。",
+      "5. musicalCharacteristics（必写，2段，每段 80-150字）：",
+      "   - 第 1 段写【历史定位与创作班底】：这是艺人的第几张专辑（写准确，不确定序数可写“早期/巅峰期代表作”）、发行时机、真实制作人/作曲/编曲家名单（优先引用核验班底或百科史料中的真实人名）、主打单曲或时代背景。",
+      "   - 第 2 段写【实际编曲与听感细节】：落到真实的乐器编排（如弦乐组、合成器铺底、铜管或吉他质感）、节奏律动、人声咬字/唱腔特点与整张唱片的统一氛围，言之有物、不堆砌形容词。",
+      "6. coverIllustration / coverPhotography / coverDesign（字符串）：",
+      "   - 仅当核验署名、百科史料或你确切知道该唱片真实的封面绘画师/摄影师/平面设计师姓名时才填写（人名/团队名即可，不带职务前缀）；不知道就直接填 \"\"，绝不套用例子里的陌生人名。",
+      "7. coverArtNote（必写，55-120字）：",
       coverDataUrl
-        ? "   - 本次已附上实际唱片封面图，请直接观察封面上的构图、色彩、字体排版、人物神态/主体意象与年代美学，写出 60-130 字准确到位的视觉解析。"
-        : "   - 若你确知该唱片的真实封面视觉特征或数据库提供了封面设计师署名，请写出 60-120 字客观解析；若完全不了解封面画面，请返回空字符串 \"\"，切勿看标题瞎猜颜色与衣着。",
-      "9. 返回 JSON 字段结构严格如下：",
-      '{"tagline":"一语定调","editionInfo":"版本信息说明","awardsAndReviews":[],"tracklist":[],"musicalCharacteristics":["段落1","段落2"],"coverArtNote":""}',
+        ? "   - 已附上实际封面图：直接精准描写你看到的构图、色彩层次、人物神态/服饰、字体设计及排版方式，落笔干净，结尾不要加空洞拔高的套话。"
+        : "   - 描述该唱片的经典封面视觉设计或时代包装风格；若确实不熟悉具体画面，可简述同厂牌/年代的常规封套美学或填 \"\"。",
+      "",
+      "返回 JSON 字段结构严格如下：",
+      '{"tagline":"","editionInfo":"","awardsAndReviews":[],"tracklist":[],"musicalCharacteristics":["段落1","段落2"],"coverIllustration":"","coverPhotography":"","coverDesign":"","coverArtNote":""}',
     ].join("\n");
 
     const userPrompt = [
-      "[用户提供元数据]",
+      "[卡片基本信息]",
       ...userLines,
       "",
-      "[数据库核验资料]",
+      "[核验与史料参考]",
       ...dbLines,
       "",
-      "请严格依据以上已知信息输出 JSON：",
+      "请直接输出 JSON 对象（不要带任何网址或 Markdown 引用链接）：",
     ].join("\n");
 
     const textMessages = [
@@ -1810,13 +2006,19 @@ async function startServer() {
           if (withImage && coverDataUrl) {
             inputContent.push({ type: "input_image", image_url: coverDataUrl });
           }
+          const isReasoningModel = /^(?:gpt-[56]|o[134])/i.test(model);
           const payload: Record<string, unknown> = {
             model,
             instructions: systemPrompt,
             input: withImage
               ? [{ role: "user", content: inputContent }]
               : [{ role: "user", content: [{ type: "input_text", text: userPrompt }] }],
-            ...(withExtras ? { temperature: 0, max_output_tokens: 4096 } : {}),
+            ...(withExtras
+              ? {
+                  ...(isReasoningModel ? {} : { temperature: 0 }),
+                  max_output_tokens: 6144,
+                }
+              : {}),
           };
           return fetchAiWithRetry(`${apiBase}/responses`, {
             method: "POST",
@@ -1941,12 +2143,33 @@ async function startServer() {
         }
       }
 
+      const stripCitationArtifacts = (text: string): string =>
+        text
+          // Strip parenthesized markdown citations like ([fanfan1.com](https://...?utm_source=openai))
+          .replace(/\(\s*\[[^\]]*\]\(https?:\/\/[^)]+\)\s*\)/gi, "")
+          // Strip standalone markdown links: drop if label is a domain, otherwise keep label
+          .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/gi, (_m, label: string) =>
+            /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(label.trim()) ? "" : label
+          )
+          // Strip bare URLs and OpenAI/bracket citation tokens
+          .replace(/https?:\/\/\S+/gi, "")
+          .replace(/【\d+†[^】]*】/g, "")
+          .replace(/\[\d+\]/g, "")
+          // Remove accidental meta phrasing referencing "database"
+          .replace(/[，,；;。]?\s*数据库(?:中|里)?(?:亦|也|均)?(?:写作|记作|标作|收录作|显示为)[^，。；\n]*/g, "")
+          .replace(/\(\s*\)|（\s*）/g, "")
+          .replace(/\s+([，。、；：！？])/g, "$1")
+          .replace(/[ \t]{2,}/g, " ")
+          .trim();
+
       const toCleanString = (v: unknown, maxLen = 1500): string =>
-        typeof v === "string" ? v.trim().slice(0, maxLen) : "";
+        typeof v === "string" ? stripCitationArtifacts(v).slice(0, maxLen) : "";
       const toCleanArray = (v: unknown, maxItems = 80, maxLen = 300): string[] =>
         Array.isArray(v)
           ? v
-              .map((item) => (typeof item === "string" ? item.trim().slice(0, maxLen) : ""))
+              .map((item) =>
+                typeof item === "string" ? stripCitationArtifacts(item).slice(0, maxLen) : ""
+              )
               .filter(Boolean)
               .slice(0, maxItems)
           : [];
@@ -1956,6 +2179,13 @@ async function startServer() {
       const finalTracklist = tracklistVerified
         ? grounded.verifiedTracklist.slice(0, 120)
         : toCleanArray(parsed.tracklist, 120, 200);
+
+      const finalCoverIllustration =
+        grounded.verifiedCoverIllustration || toCleanString(parsed.coverIllustration, 140);
+      const finalCoverPhotography =
+        grounded.verifiedCoverPhotography || toCleanString(parsed.coverPhotography, 140);
+      const finalCoverDesign =
+        grounded.verifiedCoverDesign || toCleanString(parsed.coverDesign, 140);
 
       res.json({
         model,
@@ -1967,6 +2197,9 @@ async function startServer() {
         awardsAndReviews: toCleanArray(parsed.awardsAndReviews, 10, 240),
         tracklist: finalTracklist,
         musicalCharacteristics: toCleanArray(parsed.musicalCharacteristics, 8, 800),
+        coverIllustration: finalCoverIllustration,
+        coverPhotography: finalCoverPhotography,
+        coverDesign: finalCoverDesign,
         coverArtNote: toCleanString(parsed.coverArtNote, 1000),
       });
     } catch (err) {
