@@ -595,6 +595,53 @@ html.dark .vc-db-scrollbar::-webkit-scrollbar-thumb:hover {
   background-clip: content-box;
 }
 
+/* Bare thumb-only scrollbar (no outer rectangular track or border) */
+.vc-thumb-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(29, 29, 31, 0.24) transparent;
+}
+
+.vc-thumb-scrollbar::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+  background: transparent;
+}
+
+.vc-thumb-scrollbar::-webkit-scrollbar-track,
+.vc-thumb-scrollbar::-webkit-scrollbar-track-piece,
+.vc-thumb-scrollbar::-webkit-scrollbar-corner {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+
+.vc-thumb-scrollbar::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.vc-thumb-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(29, 29, 31, 0.24);
+  border-radius: 9999px;
+}
+
+.vc-thumb-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(29, 29, 31, 0.42);
+}
+
+html.dark .vc-thumb-scrollbar {
+  scrollbar-color: rgba(245, 245, 247, 0.28) transparent;
+}
+
+html.dark .vc-thumb-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(245, 245, 247, 0.28);
+}
+
+html.dark .vc-thumb-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(245, 245, 247, 0.46);
+}
+
 .print-card-frame {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;

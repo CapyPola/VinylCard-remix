@@ -489,7 +489,7 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
                       纸面暂无卡片，请点击或拖拽下方卡片库中的卡片放入 A4 纸面
                     </div>
                   ) : (
-                    <div className="flex flex-wrap gap-2">
+                    <div className="vc-thumb-scrollbar grid max-h-[148px] grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
                       {packResult.placements.map((placed, idx) => {
                         const thumbUrl = resolveDisplayCoverUrl(placed.card.coverUrl);
                         const wCm = (placed.rawWidthMm / 10).toFixed(1);
@@ -497,12 +497,12 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
                         return (
                           <div
                             key={placed.uid}
-                            className="flex max-w-full items-center gap-2 rounded-xl border border-black/[0.08] bg-white/55 px-2 py-1.5 sm:px-2.5 dark:border-white/[0.1] dark:bg-white/[0.06]"
+                            className="flex h-[54px] w-full min-w-0 items-center gap-2 rounded-xl border border-black/[0.08] bg-white/55 px-2.5 dark:border-white/[0.1] dark:bg-white/[0.06]"
                           >
-                            <span className="font-mono text-[10.5px] font-bold text-[#6E6E73] tabular-nums dark:text-[#98989D]">
+                            <span className="shrink-0 font-mono text-[10.5px] font-bold text-[#6E6E73] tabular-nums dark:text-[#98989D]">
                               #{idx + 1}
                             </span>
-                            <div className="h-7 w-7 shrink-0 overflow-hidden rounded-[5px] border border-black/[0.08] bg-[#E8E8ED] dark:border-white/[0.12] dark:bg-[#2C2C2E]">
+                            <div className="h-8 w-8 shrink-0 overflow-hidden rounded-[6px] border border-black/[0.08] bg-[#E8E8ED] dark:border-white/[0.12] dark:bg-[#2C2C2E]">
                               <img
                                 src={thumbUrl || DEFAULT_COVER_PLACEHOLDER_URL}
                                 alt={placed.card.title || "默认唱片封面"}
@@ -511,19 +511,19 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
                                 className="h-full w-full object-cover select-none"
                               />
                             </div>
-                            <div className="min-w-0 flex-1 sm:max-w-[116px] sm:flex-none">
+                            <div className="min-w-0 flex-1">
                               <div className="truncate text-[11.5px] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
                                 {placed.card.title || "未命名专辑"}
                               </div>
-                              <div className="flex items-center gap-1 text-[10px] text-[#6E6E73] tabular-nums dark:text-[#98989D]">
-                                <span className="font-semibold uppercase">
+                              <div className="mt-0.5 flex items-center gap-1 overflow-hidden text-[10px] whitespace-nowrap text-[#6E6E73] tabular-nums dark:text-[#98989D]">
+                                <span className="shrink-0 font-semibold uppercase">
                                   {placed.isCd ? "CD" : "LP"}
                                 </span>
-                                <span>
+                                <span className="truncate">
                                   {wCm}×{hCm}cm
                                 </span>
                                 {placed.rotated && (
-                                  <span className="rounded bg-black/[0.06] px-1 text-[9px] dark:bg-white/[0.12]">
+                                  <span className="shrink-0 rounded bg-black/[0.06] px-1 text-[9px] dark:bg-white/[0.12]">
                                     横置
                                   </span>
                                 )}
@@ -534,7 +534,7 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
                               type="button"
                               onClick={() => handleToggleSlotPurchaseInfo(placed.uid)}
                               title="单独切换该卡片是否包含背面购买信息"
-                              className={`ml-0.5 rounded-full px-2.5 py-1 text-[10.5px] transition-colors whitespace-nowrap ${
+                              className={`shrink-0 rounded-full px-2 py-1 text-[10px] transition-colors whitespace-nowrap ${
                                 placed.includePurchaseInfo
                                   ? "am-glass-btn-contrast font-semibold"
                                   : "am-glass-btn font-medium text-[#6E6E73] dark:text-[#98989D]"
@@ -547,7 +547,7 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
                               type="button"
                               aria-label={`移除第 ${idx + 1} 张卡片`}
                               onClick={() => handleRemoveSlot(placed.uid)}
-                              className="rounded-full p-1 text-[#86868B] transition-colors hover:bg-black/[0.06] hover:text-[#1D1D1F] dark:hover:bg-white/[0.12] dark:hover:text-white"
+                              className="shrink-0 rounded-full p-1 text-[#86868B] transition-colors hover:bg-black/[0.06] hover:text-[#1D1D1F] dark:hover:bg-white/[0.12] dark:hover:text-white"
                             >
                               <X className="h-3.5 w-3.5" />
                             </button>
@@ -562,7 +562,7 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
                 <div className="border-t border-black/[0.06] pt-3 dark:border-white/[0.08]">
                   <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
-                      可选卡片库（点击或拖拽卡片至下方 A4 纸面即可放入）
+                      可选卡片库（共 {cardPool.length} 张 · 点击或拖拽卡片至下方 A4 纸面即可放入）
                     </span>
                     <span className="text-[11px] text-[#6E6E73] dark:text-[#98989D]">
                       支持多张不同尺寸混排 · 将纸上卡片拖出纸外可移除
@@ -574,7 +574,7 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
                       我的卡片暂无可排项目，请先在左侧点击「保存卡片」添加至我的卡片
                     </div>
                   ) : (
-                    <div className="no-scrollbar grid max-h-[196px] grid-cols-2 gap-2 overflow-y-auto pb-0.5 sm:flex sm:max-h-none sm:overflow-x-auto sm:overflow-y-visible sm:pb-1">
+                    <div className="vc-thumb-scrollbar grid max-h-[192px] grid-cols-1 gap-2 overflow-y-auto pr-1 pb-0.5 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
                       {cardPool.map((item) => {
                       const placedCount = countByCardId.get(item.id) ?? 0;
                       const thumbUrl = resolveDisplayCoverUrl(item.coverUrl);
@@ -593,13 +593,13 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
                             setDragOverSheet(false);
                           }}
                           onClick={() => tryAddCardToSheet(item)}
-                          className={`flex w-full min-w-0 cursor-grab items-center gap-2 rounded-[10px] border px-2 py-2 text-left transition-all active:cursor-grabbing sm:w-auto sm:shrink-0 sm:gap-2.5 sm:px-2.5 ${
+                          className={`flex h-[56px] w-full min-w-0 cursor-grab items-center gap-2.5 rounded-[10px] border px-2.5 text-left transition-all active:cursor-grabbing ${
                             placedCount > 0
                               ? "border-[#1D1D1F]/40 bg-black/[0.05] dark:border-white/45 dark:bg-white/[0.12]"
                               : "border-black/[0.07] bg-white/55 hover:bg-white/80 dark:border-white/[0.09] dark:bg-white/[0.05] dark:hover:bg-white/[0.1]"
                           }`}
                         >
-                          <div className="h-8 w-8 shrink-0 overflow-hidden rounded-[6px] border border-black/[0.08] bg-[#E8E8ED] sm:h-9 sm:w-9 dark:border-white/[0.12] dark:bg-[#2C2C2E]">
+                          <div className="h-9 w-9 shrink-0 overflow-hidden rounded-[6px] border border-black/[0.08] bg-[#E8E8ED] dark:border-white/[0.12] dark:bg-[#2C2C2E]">
                             <img
                               src={thumbUrl || DEFAULT_COVER_PLACEHOLDER_URL}
                               alt={item.title || "默认唱片封面"}
@@ -608,22 +608,22 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
                               className="h-full w-full object-cover select-none"
                             />
                           </div>
-                          <div className="min-w-0 flex-1 sm:max-w-[150px] sm:flex-none">
+                          <div className="min-w-0 flex-1">
                             <div className="truncate text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
                               {item.title || "未命名专辑"}
                             </div>
-                            <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-[#6E6E73] tabular-nums dark:text-[#98989D]">
-                              <span className="rounded-[4px] bg-black/[0.06] px-1 py-0.2 text-[8.5px] font-bold uppercase dark:bg-white/[0.12]">
+                            <div className="mt-0.5 flex items-center gap-1 overflow-hidden text-[10px] whitespace-nowrap text-[#6E6E73] tabular-nums dark:text-[#98989D]">
+                              <span className="shrink-0 rounded-[4px] bg-black/[0.06] px-1 py-0.2 text-[8.5px] font-bold uppercase dark:bg-white/[0.12]">
                                 {item.cardFormat === "cd" ? "CD" : "LP"}
                               </span>
-                              <span>{item.originalYear || "年份未知"}</span>
+                              <span className="truncate">{item.originalYear || "年份未知"}</span>
                               {item.id === card.id && (
-                                <span className="rounded-full bg-black/[0.06] px-1.5 py-0.5 text-[9px] text-[#1D1D1F] dark:bg-white/[0.12] dark:text-[#F5F5F7]">
+                                <span className="shrink-0 rounded-full bg-black/[0.06] px-1.5 py-0.5 text-[9px] text-[#1D1D1F] dark:bg-white/[0.12] dark:text-[#F5F5F7]">
                                   当前
                                 </span>
                               )}
                               {placedCount > 0 && (
-                                <span className="rounded-full bg-[#1D1D1F] px-1.5 py-0.5 text-[9px] font-medium text-white tabular-nums dark:bg-white dark:text-[#1D1D1F]">
+                                <span className="shrink-0 rounded-full bg-[#1D1D1F] px-1.5 py-0.5 text-[9px] font-medium text-white tabular-nums dark:bg-white dark:text-[#1D1D1F]">
                                   ×{placedCount}
                                 </span>
                               )}
