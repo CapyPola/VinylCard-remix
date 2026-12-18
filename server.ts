@@ -1682,7 +1682,7 @@ async function startServer() {
         messages: primaryMessages,
         response_format: { type: "json_object" },
         temperature: 0,
-        max_tokens: 2000,
+        max_tokens: 4096,
       });
 
       // Automatic compatibility fallback for third-party relays, reasoning models (o-series/gpt-5), or text-only models
