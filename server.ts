@@ -1505,12 +1505,14 @@ async function startServer() {
         : "";
 
     let apiBase = rawBase.replace(/\/chat\/completions\/?$/i, "").replace(/\/+$/, "");
+    let apiOrigin = "";
     try {
       const parsedBase = new URL(apiBase);
       if (parsedBase.protocol !== "https:" || isPrivateOrDisallowedHost(parsedBase.hostname)) {
         res.status(500).json({ error: "服务端 AI_BASE_URL / DEEPSEEK_BASE_URL 配置无效。" });
         return;
       }
+      apiOrigin = parsedBase.origin;
       // OpenAI-compatible third-party relays (e.g. One-API / New-API / hikariapi.xyz) expect /v1 prefix
       if (
         parsedBase.hostname.toLowerCase() !== "api.deepseek.com" &&
@@ -1693,28 +1695,97 @@ async function startServer() {
         });
       }
 
-      if (!dsResp.ok) {
-        const errText = await dsResp.text().catch(() => "");
-        let errMsg = `AI 接口请求失败 (HTTP ${dsResp.status})`;
-        try {
-          const parsedErr = JSON.parse(errText) as { error?: { message?: string } };
-          if (parsedErr.error?.message) {
-            errMsg = `AI 接口返回错误：${parsedErr.error.message}`;
+      let rawContent = "";
+
+      // Sub2API / Antigravity Gemini-only groups expose native /v1beta/models/{model}:generateContent
+      if (!dsResp.ok && dsResp.status === 404 && /gemini/i.test(model) && apiOrigin) {
+        const geminiParts: Array<Record<string, unknown>> = [{ text: userPrompt }];
+        if (coverDataUrl) {
+          const m = coverDataUrl.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/);
+          if (m) {
+            geminiParts.push({
+              inlineData: {
+                mimeType: m[1],
+                data: m[2],
+              },
+            });
           }
-        } catch {
-          // ignore unparseable error body
         }
-        res.status(502).json({ error: errMsg });
-        return;
+        const callGeminiNative = async (withImage: boolean, withMime: boolean) =>
+          fetchWithTimeout(
+            `${apiOrigin}/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+            {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                "x-goog-api-key": apiKey,
+                Authorization: `Bearer ${apiKey}`,
+              },
+              body: JSON.stringify({
+                systemInstruction: { parts: [{ text: systemPrompt }] },
+                contents: [
+                  {
+                    role: "user",
+                    parts: withImage ? geminiParts : [{ text: userPrompt }],
+                  },
+                ],
+                generationConfig: {
+                  temperature: 0,
+                  maxOutputTokens: 4096,
+                  ...(withMime ? { responseMimeType: "application/json" } : {}),
+                },
+              }),
+            },
+            45000
+          );
+
+        let gResp = await callGeminiNative(Boolean(coverDataUrl), true);
+        if (!gResp.ok && (gResp.status === 400 || gResp.status === 415 || gResp.status === 422)) {
+          gResp = await callGeminiNative(false, false);
+        }
+        if (gResp.ok) {
+          const gData = (await gResp.json()) as {
+            candidates?: Array<{
+              content?: {
+                parts?: Array<{ text?: string; thought?: boolean }>;
+              };
+            }>;
+          };
+          const parts = gData.candidates?.[0]?.content?.parts ?? [];
+          rawContent = parts
+            .filter((p) => !p.thought && typeof p.text === "string")
+            .map((p) => p.text ?? "")
+            .join("")
+            .trim();
+        } else {
+          dsResp = gResp;
+        }
       }
 
-      const dsData = (await dsResp.json()) as {
-        choices?: Array<{ message?: { content?: string } }>;
-      };
-      const rawContent = dsData.choices?.[0]?.message?.content?.trim() ?? "";
       if (!rawContent) {
-        res.status(502).json({ error: "AI 未返回有效内容，请稍后重试。" });
-        return;
+        if (!dsResp.ok) {
+          const errText = await dsResp.text().catch(() => "");
+          let errMsg = `AI 接口请求失败 (HTTP ${dsResp.status})`;
+          try {
+            const parsedErr = JSON.parse(errText) as { error?: { message?: string } };
+            if (parsedErr.error?.message) {
+              errMsg = `AI 接口返回错误 (HTTP ${dsResp.status})：${parsedErr.error.message}`;
+            }
+          } catch {
+            // ignore unparseable error body
+          }
+          res.status(502).json({ error: errMsg });
+          return;
+        }
+
+        const dsData = (await dsResp.json()) as {
+          choices?: Array<{ message?: { content?: string } }>;
+        };
+        rawContent = dsData.choices?.[0]?.message?.content?.trim() ?? "";
+        if (!rawContent) {
+          res.status(502).json({ error: "AI 未返回有效内容，请稍后重试。" });
+          return;
+        }
       }
 
       const jsonText = rawContent
