@@ -839,7 +839,616 @@ async function startServer() {
     });
   });
 
-  // DeepSeek AI autofill for sleeve-note editorial fields (keeps API key strictly on server)
+  // Normalize title/artist strings for database match verification
+  const normalizeMusicKey = (input: string): string =>
+    input
+      .normalize("NFKC")
+      .toLowerCase()
+      .replace(/[\(\[\{（【][^\)\]\}）】]*(?:remaster|deluxe|anniversary|edition|bonus|live|mono|stereo|reissue|explicit|expanded)[^\)\]\}）】]*[\)\]\}）】]/gi, " ")
+      .replace(/[^\p{L}\p{N}\s]/gu, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+
+  const splitArtistCandidates = (raw: string): string[] =>
+    raw
+      .split(/[/、,;&\n]+/)
+      .map((part) => part.replace(/\([^)]*\)|（[^）]*）/g, "").trim())
+      .filter((part) => part.length >= 2)
+      .slice(0, 6);
+
+  const scoreAlbumMatch = (opts: {
+    candTitle?: string;
+    candArtist?: string;
+    candCatno?: string;
+    queryTitle: string;
+    queryArtists: string[];
+    queryCatno: string;
+  }): number => {
+    const qTitle = normalizeMusicKey(opts.queryTitle);
+    const cTitle = normalizeMusicKey(opts.candTitle ?? "");
+    if (!qTitle || !cTitle) return -1;
+
+    let score = 0;
+    if (cTitle === qTitle) {
+      score += 100;
+    } else if (cTitle.includes(qTitle) || qTitle.includes(cTitle)) {
+      const minLen = Math.min(cTitle.length, qTitle.length);
+      if (minLen < 2) return -1;
+      score += 68;
+    } else {
+      const qTokens = new Set(qTitle.split(" ").filter((t) => t.length >= 2));
+      const cTokens = new Set(cTitle.split(" ").filter((t) => t.length >= 2));
+      if (qTokens.size === 0 || cTokens.size === 0) return -1;
+      let overlap = 0;
+      for (const tok of qTokens) {
+        if (cTokens.has(tok)) overlap++;
+      }
+      const ratio = overlap / Math.max(qTokens.size, cTokens.size);
+      if (ratio < 0.5) return -1;
+      score += Math.round(ratio * 60);
+    }
+
+    const qCatno = opts.queryCatno.replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
+    const cCatno = (opts.candCatno ?? "").replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
+    if (qCatno && cCatno) {
+      if (qCatno === cCatno) score += 90;
+      else if (cCatno.includes(qCatno) || qCatno.includes(cCatno)) score += 50;
+    }
+
+    if (opts.queryArtists.length > 0 && opts.candArtist) {
+      const cArtistNorm = normalizeMusicKey(opts.candArtist);
+      let artistMatched = false;
+      for (const qa of opts.queryArtists) {
+        const qaNorm = normalizeMusicKey(qa);
+        if (!qaNorm) continue;
+        if (cArtistNorm === qaNorm || cArtistNorm.includes(qaNorm) || qaNorm.includes(cArtistNorm)) {
+          artistMatched = true;
+          break;
+        }
+      }
+      score += artistMatched ? 40 : -35;
+    }
+
+    return score;
+  };
+
+  interface GroundedDatabaseResult {
+    matchedSources: string[];
+    verifiedTitle: string;
+    verifiedArtist: string;
+    verifiedGenre: string;
+    verifiedOriginalLabel: string;
+    verifiedOriginalYear: string;
+    verifiedRegion: string;
+    verifiedReissueLabel: string;
+    verifiedReissueYear: string;
+    verifiedCatno: string;
+    verifiedFormat: string;
+    verifiedNotes: string;
+    verifiedCoverCredit: string;
+    verifiedTracklist: string[];
+    tracklistSource: string;
+  }
+
+  const groundAlbumFromDatabases = async (params: {
+    title: string;
+    personnel: string;
+    originalLabel: string;
+    originalYear: string;
+    catalogNumber: string;
+    cardFormat: "LP 黑胶唱片" | "CD";
+    cdTrackDisplayMode: "sequential" | "by-disc";
+  }): Promise<GroundedDatabaseResult> => {
+    const queryArtists = splitArtistCandidates(params.personnel);
+    const primaryArtist = queryArtists[0] ?? "";
+    const cleanTitle = params.title.trim();
+    const cleanCatno = params.catalogNumber.trim();
+    const searchTerm = [primaryArtist, cleanTitle].filter(Boolean).join(" ").trim();
+
+    const escLucene = (s: string) => s.replace(/(["\\])/g, "\\$1");
+
+    const lookupMusicBrainzGrounded = async (): Promise<{
+      source: string;
+      payload: ResolvedAlbumPayload;
+      hasVinylSides: boolean;
+      isMultiDisc: boolean;
+      catnoMatched: boolean;
+    } | null> => {
+      try {
+        const clauses: string[] = [];
+        if (cleanCatno) {
+          clauses.push(`catno:"${escLucene(cleanCatno)}"`);
+        }
+        const releaseClause = primaryArtist
+          ? `(release:"${escLucene(cleanTitle)}" AND artist:"${escLucene(primaryArtist)}")`
+          : `release:"${escLucene(cleanTitle)}"`;
+        clauses.push(releaseClause);
+
+        const mbQuery = clauses.join(" OR ");
+        const searchResp = await fetchWithTimeout(
+          `https://musicbrainz.org/ws/2/release/?query=${encodeURIComponent(mbQuery)}&fmt=json&limit=8`,
+          {
+            headers: {
+              "User-Agent": MUSICBRAINZ_USER_AGENT,
+              Accept: "application/json",
+            },
+          },
+          5500
+        );
+        if (!searchResp.ok) return null;
+        const searchData = (await searchResp.json()) as {
+          releases?: Array<{
+            id: string;
+            title?: string;
+            date?: string;
+            country?: string;
+            "artist-credit"?: Array<{ name?: string; artist?: { name?: string } }>;
+            "label-info"?: Array<{ "catalog-number"?: string; label?: { name?: string } }>;
+            media?: Array<{ format?: string; "track-count"?: number }>;
+          }>;
+        };
+        const releases = searchData.releases ?? [];
+        let bestId = "";
+        let bestScore = -1;
+        let bestCatnoMatch = false;
+
+        for (const rel of releases) {
+          const candArtist = (rel["artist-credit"] ?? [])
+            .map((a) => a.name || a.artist?.name || "")
+            .filter(Boolean)
+            .join(" / ");
+          const candCatno = (rel["label-info"] ?? [])
+            .map((l) => l["catalog-number"] ?? "")
+            .filter(Boolean)
+            .join(" ");
+          let s = scoreAlbumMatch({
+            candTitle: rel.title,
+            candArtist,
+            candCatno,
+            queryTitle: cleanTitle,
+            queryArtists,
+            queryCatno: cleanCatno,
+          });
+          if (s < 55) continue;
+
+          const mediaFormats = (rel.media ?? []).map((m) => (m.format ?? "").toLowerCase()).join(" ");
+          if (params.cardFormat === "LP 黑胶唱片" && mediaFormats.includes("vinyl")) s += 15;
+          if (params.cardFormat === "CD" && mediaFormats.includes("cd")) s += 15;
+          const trackSum = (rel.media ?? []).reduce((sum, m) => sum + (m["track-count"] ?? 0), 0);
+          if (trackSum > 0) s += 10;
+
+          if (s > bestScore) {
+            bestScore = s;
+            bestId = rel.id;
+            bestCatnoMatch = Boolean(
+              cleanCatno &&
+                candCatno &&
+                candCatno.replace(/[^a-zA-Z0-9]/g, "").toLowerCase() ===
+                  cleanCatno.replace(/[^a-zA-Z0-9]/g, "").toLowerCase()
+            );
+          }
+        }
+
+        if (!bestId) return null;
+
+        const detailResp = await fetchWithTimeout(
+          `https://musicbrainz.org/ws/2/release/${encodeURIComponent(
+            bestId
+          )}?inc=artists+labels+recordings+artist-credits+release-groups+tags&fmt=json`,
+          {
+            headers: {
+              "User-Agent": MUSICBRAINZ_USER_AGENT,
+              Accept: "application/json",
+            },
+          },
+          5500
+        );
+        if (!detailResp.ok) return null;
+
+        const rel = (await detailResp.json()) as {
+          id: string;
+          title?: string;
+          date?: string;
+          country?: string;
+          "artist-credit"?: Array<{ name?: string; artist?: { name?: string } }>;
+          "label-info"?: Array<{ "catalog-number"?: string; label?: { name?: string } }>;
+          "release-group"?: {
+            "first-release-date"?: string;
+            tags?: Array<{ name?: string; count?: number }>;
+          };
+          tags?: Array<{ name?: string; count?: number }>;
+          media?: Array<{
+            position?: number;
+            format?: string;
+            tracks?: Array<{ title?: string; number?: string }>;
+          }>;
+        };
+
+        const media = rel.media ?? [];
+        const isMultiDisc = media.length > 1;
+        const allNumbers = media.flatMap((m) => (m.tracks ?? []).map((t) => t.number ?? ""));
+        const hasVinylSides = allNumbers.some((n) => /^[A-Z]\d+/i.test(n.trim()));
+
+        const formattedTracklist: string[] = [];
+        if (params.cardFormat === "CD" && isMultiDisc) {
+          media.forEach((m, idx) => {
+            const discNo = m.position || idx + 1;
+            formattedTracklist.push(`Disc ${discNo}`);
+            (m.tracks ?? []).forEach((t, tIdx) => {
+              const titleText = (t.title ?? "").trim();
+              if (!titleText) return;
+              const num = (t.number ?? "").trim() || String(tIdx + 1);
+              formattedTracklist.push(`${num}. ${titleText}`);
+            });
+          });
+        } else {
+          media.forEach((m) => {
+            (m.tracks ?? []).forEach((t, tIdx) => {
+              const titleText = (t.title ?? "").trim();
+              if (!titleText) return;
+              const num = (t.number ?? "").trim() || String(tIdx + 1);
+              formattedTracklist.push(`${num}. ${titleText}`);
+            });
+          });
+        }
+
+        const artist = (rel["artist-credit"] ?? [])
+          .map((ac) => ac.name || ac.artist?.name || "")
+          .filter(Boolean)
+          .join(" / ");
+        const firstYear = rel["release-group"]?.["first-release-date"]?.slice(0, 4) ?? "";
+        const relYear = rel.date?.slice(0, 4) ?? "";
+        const labelName = rel["label-info"]?.[0]?.label?.name ?? "";
+        const catno = rel["label-info"]?.[0]?.["catalog-number"] ?? "";
+        const isReissue = Boolean(firstYear && relYear && firstYear !== relYear);
+        const format = media.map((m) => m.format).filter(Boolean).join(", ");
+        const topTags = [...(rel["release-group"]?.tags ?? []), ...(rel.tags ?? [])]
+          .sort((a, b) => (b.count ?? 0) - (a.count ?? 0))
+          .map((t) => t.name ?? "")
+          .filter(Boolean);
+        const genreStr = Array.from(new Set(topTags)).slice(0, 3).join(" / ");
+
+        return {
+          source: "MusicBrainz",
+          hasVinylSides,
+          isMultiDisc,
+          catnoMatched: bestCatnoMatch,
+          payload: {
+            source: "musicbrainz",
+            title: rel.title ?? "",
+            artist,
+            genre: genreStr,
+            personnel: artist,
+            originalLabel: labelName,
+            originalYear: firstYear || relYear,
+            originalRegion: rel.country ?? "",
+            reissueLabel: isReissue ? labelName : "",
+            reissueYear: isReissue ? relYear : "",
+            reissueRegion: isReissue ? rel.country ?? "" : "",
+            catalogNumber: catno,
+            format,
+            notes: format ? `发行媒介：${format}` : "",
+            coverArtCredit: "",
+            coverUrl: "",
+            allImages: [],
+            tracklist: formattedTracklist,
+          },
+        };
+      } catch {
+        return null;
+      }
+    };
+
+    // Split bilingual titles such as "ヴァージナル -VIRGINAL-" into cleaner individual search phrases
+    const titleVariants = Array.from(
+      new Set(
+        [
+          cleanTitle,
+          ...cleanTitle
+            .split(/\s*[-–—/|／]\s*|\s*[（(][^）)]+[）)]\s*/)
+            .map((s) => s.trim())
+            .filter((s) => s.length >= 2),
+        ].filter(Boolean)
+      )
+    ).slice(0, 3);
+
+    const lookupItunesGrounded = async (): Promise<{
+      source: string;
+      payload: ResolvedAlbumPayload;
+    } | null> => {
+      try {
+        for (const tv of titleVariants) {
+          const term = [primaryArtist, tv].filter(Boolean).join(" ").trim();
+          if (!term) continue;
+          const resp = await fetchWithTimeout(
+            `https://itunes.apple.com/search?term=${encodeURIComponent(term)}&entity=album&limit=8`,
+            {},
+            4500
+          );
+          if (!resp.ok) continue;
+          const data = (await resp.json()) as {
+            results?: Array<{
+              collectionId?: number;
+              collectionName?: string;
+              artistName?: string;
+              trackCount?: number;
+            }>;
+          };
+          let bestId = "";
+          let bestScore = -1;
+          for (const item of data.results ?? []) {
+            const s = scoreAlbumMatch({
+              candTitle: item.collectionName,
+              candArtist: item.artistName,
+              queryTitle: cleanTitle,
+              queryArtists,
+              queryCatno: "",
+            });
+            if (s >= 60 && item.collectionId && s > bestScore) {
+              bestScore = s;
+              bestId = String(item.collectionId);
+            }
+          }
+          if (bestId) {
+            const payload = await lookupItunesAlbum(bestId);
+            if (payload && payload.tracklist.length > 0) {
+              return { source: "Apple Music", payload };
+            }
+          }
+        }
+        return null;
+      } catch {
+        return null;
+      }
+    };
+
+    const lookupDeezerGrounded = async (): Promise<{
+      source: string;
+      payload: ResolvedAlbumPayload;
+    } | null> => {
+      try {
+        for (const tv of titleVariants) {
+          const term = [primaryArtist, tv].filter(Boolean).join(" ").trim();
+          if (!term) continue;
+          const resp = await fetchWithTimeout(
+            `https://api.deezer.com/search/album?q=${encodeURIComponent(term)}&limit=8`,
+            {},
+            4500
+          );
+          if (!resp.ok) continue;
+          const data = (await resp.json()) as {
+            data?: Array<{
+              id?: number;
+              title?: string;
+              artist?: { name?: string };
+            }>;
+          };
+          let bestId = "";
+          let bestScore = -1;
+          for (const item of data.data ?? []) {
+            const s = scoreAlbumMatch({
+              candTitle: item.title,
+              candArtist: item.artist?.name,
+              queryTitle: cleanTitle,
+              queryArtists,
+              queryCatno: "",
+            });
+            if (s >= 60 && item.id && s > bestScore) {
+              bestScore = s;
+              bestId = String(item.id);
+            }
+          }
+          if (bestId) {
+            const payload = await lookupDeezerAlbum(bestId);
+            if (payload && payload.tracklist.length > 0) {
+              return { source: "Deezer", payload };
+            }
+          }
+        }
+        return null;
+      } catch {
+        return null;
+      }
+    };
+
+    const lookupDiscogsGrounded = async (): Promise<{
+      source: string;
+      payload: ResolvedAlbumPayload;
+      hasVinylSides: boolean;
+      catnoMatched: boolean;
+    } | null> => {
+      if (!process.env.DISCOGS_TOKEN) return null;
+      try {
+        const searchDiscogs = async (qs: URLSearchParams) => {
+          const resp = await fetchWithTimeout(
+            `https://api.discogs.com/database/search?${qs.toString()}`,
+            {
+              headers: {
+                "User-Agent": DISCOGS_USER_AGENT,
+                Accept: "application/json",
+                Authorization: `Discogs token=${process.env.DISCOGS_TOKEN}`,
+              },
+            },
+            5000
+          );
+          if (!resp.ok) return [];
+          const data = (await resp.json()) as {
+            results?: Array<{
+              id?: number;
+              title?: string;
+              catno?: string;
+              format?: string[];
+            }>;
+          };
+          return data.results ?? [];
+        };
+
+        // 1) If catalog number is present, query by catno first (avoids bilingual artist/title mismatch)
+        let candidates: Array<{
+          id?: number;
+          title?: string;
+          catno?: string;
+          format?: string[];
+        }> = [];
+        if (cleanCatno) {
+          const catQs = new URLSearchParams({ type: "release", catno: cleanCatno, per_page: "8" });
+          candidates = await searchDiscogs(catQs);
+        }
+
+        const pickBestDiscogsId = (
+          items: Array<{ id?: number; title?: string; catno?: string; format?: string[] }>
+        ): string => {
+          let bestId = "";
+          let bestScore = -1;
+          for (const item of items) {
+            const fullTitle = item.title ?? "";
+            const splitIdx = fullTitle.indexOf(" - ");
+            const candArtist = splitIdx > -1 ? fullTitle.slice(0, splitIdx) : "";
+            const candTitle = splitIdx > -1 ? fullTitle.slice(splitIdx + 3) : fullTitle;
+            let s = scoreAlbumMatch({
+              candTitle,
+              candArtist,
+              candCatno: item.catno,
+              queryTitle: cleanTitle,
+              queryArtists,
+              queryCatno: cleanCatno,
+            });
+            if (s < 55) continue;
+            const fmts = (item.format ?? []).join(" ").toLowerCase();
+            if (params.cardFormat === "LP 黑胶唱片" && fmts.includes("vinyl")) s += 15;
+            if (params.cardFormat === "CD" && fmts.includes("cd")) s += 15;
+            if (item.id && s > bestScore) {
+              bestScore = s;
+              bestId = String(item.id);
+            }
+          }
+          return bestId;
+        };
+
+        let bestId = pickBestDiscogsId(candidates);
+
+        // 2) Fallback: search by title variants + optional artist
+        if (!bestId) {
+          for (const tv of titleVariants) {
+            const qs = new URLSearchParams({ type: "release", release_title: tv, per_page: "6" });
+            if (primaryArtist) qs.set("artist", primaryArtist);
+            const items = await searchDiscogs(qs);
+            bestId = pickBestDiscogsId(items);
+            if (bestId) break;
+          }
+        }
+
+        if (!bestId) return null;
+        const payload = await lookupDiscogsRelease(bestId);
+        if (!payload) return null;
+        const hasVinylSides = payload.tracklist.some((t) => /^[A-Z]\d+\s/i.test(t.trim()));
+        const catnoMatched = Boolean(
+          cleanCatno &&
+            payload.catalogNumber &&
+            payload.catalogNumber.replace(/[^a-zA-Z0-9]/g, "").toLowerCase() ===
+              cleanCatno.replace(/[^a-zA-Z0-9]/g, "").toLowerCase()
+        );
+        return { source: "Discogs", payload, hasVinylSides, catnoMatched };
+      } catch {
+        return null;
+      }
+    };
+
+    const [mbRes, itunesRes, deezerRes, discogsRes] = await Promise.allSettled([
+      lookupMusicBrainzGrounded(),
+      lookupItunesGrounded(),
+      lookupDeezerGrounded(),
+      lookupDiscogsGrounded(),
+    ]);
+
+    const mb = mbRes.status === "fulfilled" ? mbRes.value : null;
+    const itunes = itunesRes.status === "fulfilled" ? itunesRes.value : null;
+    const deezer = deezerRes.status === "fulfilled" ? deezerRes.value : null;
+    const discogs = discogsRes.status === "fulfilled" ? discogsRes.value : null;
+
+    const matchedSources = [discogs?.source, mb?.source, itunes?.source, deezer?.source].filter(
+      (s): s is string => Boolean(s)
+    );
+
+    const orderedPayloads = [discogs?.payload, mb?.payload, itunes?.payload, deezer?.payload].filter(
+      (p): p is ResolvedAlbumPayload => Boolean(p)
+    );
+
+    const pickFirst = (getter: (p: ResolvedAlbumPayload) => string): string => {
+      for (const p of orderedPayloads) {
+        const v = getter(p).trim();
+        if (v) return v;
+      }
+      return "";
+    };
+
+    // Choose the highest-fidelity verified tracklist matching the card format
+    let verifiedTracklist: string[] = [];
+    let tracklistSource = "";
+
+    const trackCandidates: Array<{ source: string; list: string[]; priority: number }> = [];
+    if (discogs?.payload.tracklist.length) {
+      let pri = 60;
+      if (discogs.catnoMatched) pri += 30;
+      if (params.cardFormat === "LP 黑胶唱片" && discogs.hasVinylSides) pri += 25;
+      trackCandidates.push({
+        source: "Discogs",
+        list: discogs.payload.tracklist,
+        priority: pri,
+      });
+    }
+    if (mb?.payload.tracklist.length) {
+      let pri = 55;
+      if (mb.catnoMatched) pri += 28;
+      if (params.cardFormat === "LP 黑胶唱片" && mb.hasVinylSides) pri += 25;
+      if (params.cardFormat === "CD" && mb.isMultiDisc) pri += 20;
+      trackCandidates.push({
+        source: "MusicBrainz",
+        list: mb.payload.tracklist,
+        priority: pri,
+      });
+    }
+    if (itunes?.payload.tracklist.length) {
+      trackCandidates.push({
+        source: "Apple Music",
+        list: itunes.payload.tracklist,
+        priority: 50,
+      });
+    }
+    if (deezer?.payload.tracklist.length) {
+      trackCandidates.push({
+        source: "Deezer",
+        list: deezer.payload.tracklist,
+        priority: 45,
+      });
+    }
+
+    trackCandidates.sort((a, b) => b.priority - a.priority);
+    if (trackCandidates[0]) {
+      verifiedTracklist = trackCandidates[0].list;
+      tracklistSource = trackCandidates[0].source;
+    }
+
+    return {
+      matchedSources,
+      verifiedTitle: pickFirst((p) => p.title),
+      verifiedArtist: pickFirst((p) => p.artist),
+      verifiedGenre: pickFirst((p) => p.genre),
+      verifiedOriginalLabel: pickFirst((p) => p.originalLabel),
+      verifiedOriginalYear: pickFirst((p) => p.originalYear),
+      verifiedRegion: pickFirst((p) => p.originalRegion),
+      verifiedReissueLabel: pickFirst((p) => p.reissueLabel),
+      verifiedReissueYear: pickFirst((p) => p.reissueYear),
+      verifiedCatno: pickFirst((p) => p.catalogNumber),
+      verifiedFormat: pickFirst((p) => p.format),
+      verifiedNotes: pickFirst((p) => p.notes),
+      verifiedCoverCredit: pickFirst((p) => p.coverArtCredit),
+      verifiedTracklist,
+      tracklistSource,
+    };
+  };
+
+  // DeepSeek AI autofill for sleeve-note editorial fields (grounded in real music databases; keeps API key strictly on server)
   app.post("/api/ai-autofill", async (req: Request, res: Response) => {
     const apiKey = process.env.DEEPSEEK_API_KEY?.trim();
     if (!apiKey) {
@@ -871,8 +1480,8 @@ async function startServer() {
     const reissueYear = cleanStr(body.reissueYear, 40);
     const reissueRegion = cleanStr(body.reissueRegion, 60);
     const catalogNumber = cleanStr(body.catalogNumber, 100);
-    const cardFormat = body.cardFormat === "cd" ? "CD" : "LP 黑胶唱片";
-    const cdTrackDisplayMode =
+    const cardFormat: "LP 黑胶唱片" | "CD" = body.cardFormat === "cd" ? "CD" : "LP 黑胶唱片";
+    const cdTrackDisplayMode: "sequential" | "by-disc" =
       body.cdTrackDisplayMode === "by-disc" ? "by-disc" : "sequential";
 
     let apiBase = (process.env.DEEPSEEK_BASE_URL?.trim() || "https://api.deepseek.com").replace(
@@ -893,7 +1502,18 @@ async function startServer() {
 
     const model = process.env.DEEPSEEK_MODEL?.trim() || "deepseek-chat";
 
-    const contextLines = [
+    // Step 1: Retrieve verified release metadata & tracklist from MusicBrainz / Apple Music / Deezer / Discogs
+    const grounded = await groundAlbumFromDatabases({
+      title,
+      personnel,
+      originalLabel,
+      originalYear,
+      catalogNumber,
+      cardFormat,
+      cdTrackDisplayMode,
+    });
+
+    const userLines = [
       `专辑名称：${title}`,
       personnel ? `歌手 / 艺人 / 演奏阵容：${personnel}` : "",
       `卡片制式：${cardFormat}`,
@@ -906,23 +1526,66 @@ async function startServer() {
         : "",
       catalogNumber ? `唱片编号：${catalogNumber}` : "",
       cardFormat === "CD" && cdTrackDisplayMode === "by-disc"
-        ? "CD 曲目排版：按 Disc 分碟（如为多碟请按 Disc 1 / Disc 2 分组）"
+        ? "CD 曲目排版：按 Disc 分碟"
         : "",
     ].filter(Boolean);
 
+    const dbLines = [
+      grounded.matchedSources.length > 0
+        ? `已匹配公开曲库：${grounded.matchedSources.join("、")}`
+        : "已匹配公开曲库：无确切匹配记录",
+      grounded.verifiedTitle ? `数据库专辑名：${grounded.verifiedTitle}` : "",
+      grounded.verifiedArtist ? `数据库主要艺人：${grounded.verifiedArtist}` : "",
+      grounded.verifiedGenre ? `数据库流派标签：${grounded.verifiedGenre}` : "",
+      grounded.verifiedOriginalLabel || grounded.verifiedOriginalYear || grounded.verifiedRegion
+        ? `数据库发行信息：${[
+            grounded.verifiedOriginalLabel,
+            grounded.verifiedOriginalYear,
+            grounded.verifiedRegion,
+          ]
+            .filter(Boolean)
+            .join(" / ")}`
+        : "",
+      grounded.verifiedReissueLabel || grounded.verifiedReissueYear
+        ? `数据库再版信息：${[grounded.verifiedReissueLabel, grounded.verifiedReissueYear]
+            .filter(Boolean)
+            .join(" / ")}`
+        : "",
+      grounded.verifiedCatno ? `数据库唱片编号：${grounded.verifiedCatno}` : "",
+      grounded.verifiedFormat ? `数据库媒介规格：${grounded.verifiedFormat}` : "",
+      grounded.verifiedCoverCredit ? `数据库封面设计署名：${grounded.verifiedCoverCredit}` : "",
+      grounded.verifiedNotes ? `数据库附注：${grounded.verifiedNotes.slice(0, 500)}` : "",
+      grounded.verifiedTracklist.length > 0
+        ? `已核验官方曲目列表（来源：${grounded.tracklistSource}，共 ${grounded.verifiedTracklist.length} 条）：\n${grounded.verifiedTracklist.join("\n")}`
+        : "已核验官方曲目列表：未检索到确切曲目",
+    ].filter(Boolean);
+
     const systemPrompt = [
-      "你是一位资深黑胶与 CD 唱片档案编辑，专门撰写精致、客观、出版物水准的中文唱片内页导聆卡片文案（Sleeve Notes）。",
-      "要求：",
-      "1. 严格返回合法 JSON 对象，不要输出任何额外说明或 Markdown 代码块以外的文本。",
-      "2. 文本风格克制、有质感、信息密度高，不使用空洞夸张的宣传词，不使用 Markdown 星号或井号。",
-      "3. 务必以用户提供的「专辑名称」与「歌手 / 艺人 / 演奏阵容」作为核心身份定位依据，并结合首版/再版厂牌、年份、地区、唱片编号（Catalog Number）和媒介制式（LP 或 CD）撰写各模块内容。",
-      "4. 奖项/评价保持严谨克制；若该专辑没有知名媒体评分/榜单记录，可返回空数组或 1-2 条公认乐评简述，不要编造虚假奖项。",
-      "5. 曲目列表如为 LP，优先采用 'A1. 曲名'、'B1. 曲名' 格式；如为单碟 CD 采用 '1. 曲名'，如为多碟 CD 采用 ['Disc 1', '1. 曲名', ..., 'Disc 2', '1. 曲名']。尽量保持准确，不确定的附加曲目勿臆造。",
-      "6. 返回 JSON 字段结构严格如下：",
-      '{"tagline":"一句话定调导语（20-45字）","editionInfo":"版本信息说明（1-2段，涵盖压片/母带/装帧特征）","awardsAndReviews":["媒体评分或重要评价（1-3条字符串）"],"tracklist":["曲目条目字符串数组"],"musicalCharacteristics":["音乐特性与创作背景段落（2-3段字符串数组）"],"coverArtNote":"封面美学与视觉解析（1段，约60-130字）"}',
+      "你是一位极其严谨的资深黑胶与 CD 唱片档案编辑，负责为唱片收藏卡整理客观、准确的中文导聆文案。",
+      "核心铁律（必须严格遵守，宁缺毋滥）：",
+      "1. 严格返回合法 JSON 对象，不要输出任何额外说明或 Markdown 标记（不要使用 * 或 #）。",
+      "2. 【绝对禁止编造事实】：你当前不具备联网搜索能力，也看不到用户的封面图片。凡是 [用户提供元数据] 与 [数据库核验资料] 中未出现、且你无法 100% 确信属实的客观事实，一律禁止臆测或胡编。",
+      "3. 【曲目列表 tracklist 规则】：",
+      grounded.verifiedTracklist.length > 0
+        ? "   - 本次已从权威曲库检索到 [已核验官方曲目列表]，JSON 中 tracklist 请原封不动保留该列表，严禁增删、篡改歌名或凭空编造 A/B 面。"
+        : "   - 本次未在公开曲库检索到该唱片的曲目。只有当你对该专辑的完整曲目有 100% 确切记忆时才可填写；一旦有任何不确定，或只能想起零散几首，tracklist 必须返回空数组 []！严禁猜测、凑数或自创歌名。",
+      "4. 【奖项与评价 awardsAndReviews 规则】：仅填写你 100% 确信真实存在的知名权威奖项或公认媒体评分（如某权威榜单明确收录）；如果该唱片较冷门、偏私人或你不确定具体评分与年份，必须返回空数组 []，严禁编造“Pitchfork 8.x分”、“金曲奖”、“全美最佳”等虚假荣誉。",
+      "5. 【版本信息 editionInfo 规则】：仅依据用户输入的厂牌/年份/地区/编号及 [数据库核验资料] 中的媒介规格整理版次说明；严禁编造未核实的 180g 克重、半速刻片、母带工程师姓名、日版侧标或内页附件细节。",
+      "6. 【封面美学 coverArtNote 规则】：你看不到实际封面图片！除非 [数据库核验资料] 提供了封面设计师/摄影师署名或你 100% 确知该名盘公开公认的封面视觉史料，否则必须返回空字符串 \"\"！严禁看标题盲猜画面色调、人物衣着、表情或构图。",
+      "7. 【一语定调 tagline 与音乐特性 musicalCharacteristics】：结合歌手、流派、发行年代与曲目编排做克制、准确、富有质感的导聆；不确定专辑是第几张专辑或具体录音室幕后时，切勿乱标“第几张专辑”或虚构录音细节。",
+      "8. 返回 JSON 结构严格如下：",
+      '{"tagline":"一句话定调（不确定可留空）","editionInfo":"版本信息说明（客观整理已知版次信息，不确定可留空）","awardsAndReviews":[],"tracklist":[],"musicalCharacteristics":["音乐特性与创作背景段落"],"coverArtNote":"封面美学与视觉解析（看不到图片且不确定史料时必须返回空字符串）"}',
     ].join("\n");
 
-    const userPrompt = `请根据以下唱片元数据生成完整的内页卡片文案 JSON：\n${contextLines.join("\n")}`;
+    const userPrompt = [
+      "[用户提供元数据]",
+      ...userLines,
+      "",
+      "[数据库核验资料]",
+      ...dbLines,
+      "",
+      "请严格依据以上已知信息输出 JSON：",
+    ].join("\n");
 
     try {
       const dsResp = await fetchWithTimeout(
@@ -940,7 +1603,7 @@ async function startServer() {
               { role: "user", content: userPrompt },
             ],
             response_format: { type: "json_object" },
-            temperature: 0.4,
+            temperature: 0,
             max_tokens: 1800,
           }),
         },
@@ -994,12 +1657,21 @@ async function startServer() {
               .slice(0, maxItems)
           : [];
 
+      // Lock tracklist to verified DB data whenever a real tracklist was matched
+      const tracklistVerified = grounded.verifiedTracklist.length > 0;
+      const finalTracklist = tracklistVerified
+        ? grounded.verifiedTracklist.slice(0, 120)
+        : toCleanArray(parsed.tracklist, 120, 200);
+
       res.json({
         model,
+        matchedSources: grounded.matchedSources,
+        tracklistVerified,
+        tracklistSource: grounded.tracklistSource,
         tagline: toCleanString(parsed.tagline, 300),
         editionInfo: toCleanString(parsed.editionInfo, 1200),
         awardsAndReviews: toCleanArray(parsed.awardsAndReviews, 10, 240),
-        tracklist: toCleanArray(parsed.tracklist, 120, 200),
+        tracklist: finalTracklist,
         musicalCharacteristics: toCleanArray(parsed.musicalCharacteristics, 8, 800),
         coverArtNote: toCleanString(parsed.coverArtNote, 1000),
       });

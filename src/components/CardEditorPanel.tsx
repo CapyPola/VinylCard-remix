@@ -485,6 +485,9 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
 
       const data = (await resp.json()) as {
         error?: string;
+        matchedSources?: string[];
+        tracklistVerified?: boolean;
+        tracklistSource?: string;
         tagline?: string;
         editionInfo?: string;
         awardsAndReviews?: string[];
@@ -509,59 +512,63 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
         return cur === norm(a) || cur === norm(b);
       };
 
-      const fillTagline = Boolean(
-        data.tagline &&
-          (aiOverwrite ||
-            isBlankOrStarterText(card.tagline, BLANK_CARD.tagline, BLANK_CD_CARD.tagline))
-      );
-      const fillEditionInfo = Boolean(
-        data.editionInfo &&
-          (aiOverwrite ||
-            isBlankOrStarterText(
-              card.editionInfo,
-              BLANK_CARD.editionInfo,
-              BLANK_CD_CARD.editionInfo
-            ))
-      );
+      const canFillTagline =
+        aiOverwrite ||
+        isBlankOrStarterText(card.tagline, BLANK_CARD.tagline, BLANK_CD_CARD.tagline);
+      const canFillEditionInfo =
+        aiOverwrite ||
+        isBlankOrStarterText(
+          card.editionInfo,
+          BLANK_CARD.editionInfo,
+          BLANK_CD_CARD.editionInfo
+        );
+      const canFillAwards =
+        aiOverwrite ||
+        isBlankOrStarterArr(
+          card.awardsAndReviews,
+          BLANK_CARD.awardsAndReviews,
+          BLANK_CD_CARD.awardsAndReviews
+        );
+      const canFillTracks =
+        aiOverwrite ||
+        isBlankOrStarterArr(card.tracklist, BLANK_CARD.tracklist, BLANK_CD_CARD.tracklist);
+      const canFillChars =
+        aiOverwrite ||
+        isBlankOrStarterArr(
+          card.musicalCharacteristics,
+          BLANK_CARD.musicalCharacteristics,
+          BLANK_CD_CARD.musicalCharacteristics
+        );
+      const canFillCoverNote =
+        aiOverwrite ||
+        isBlankOrStarterText(
+          card.coverArtNote,
+          BLANK_CARD.coverArtNote,
+          BLANK_CD_CARD.coverArtNote
+        );
+
+      const hasAnyFillableTarget =
+        canFillTagline ||
+        canFillEditionInfo ||
+        canFillAwards ||
+        canFillTracks ||
+        canFillChars ||
+        canFillCoverNote;
+
+      const fillTagline = Boolean(data.tagline && canFillTagline);
+      const fillEditionInfo = Boolean(data.editionInfo && canFillEditionInfo);
       const fillAwards = Boolean(
-        Array.isArray(data.awardsAndReviews) &&
-          data.awardsAndReviews.length > 0 &&
-          (aiOverwrite ||
-            isBlankOrStarterArr(
-              card.awardsAndReviews,
-              BLANK_CARD.awardsAndReviews,
-              BLANK_CD_CARD.awardsAndReviews
-            ))
+        Array.isArray(data.awardsAndReviews) && data.awardsAndReviews.length > 0 && canFillAwards
       );
       const fillTracks = Boolean(
-        Array.isArray(data.tracklist) &&
-          data.tracklist.length > 0 &&
-          (aiOverwrite ||
-            isBlankOrStarterArr(
-              card.tracklist,
-              BLANK_CARD.tracklist,
-              BLANK_CD_CARD.tracklist
-            ))
+        Array.isArray(data.tracklist) && data.tracklist.length > 0 && canFillTracks
       );
       const fillChars = Boolean(
         Array.isArray(data.musicalCharacteristics) &&
           data.musicalCharacteristics.length > 0 &&
-          (aiOverwrite ||
-            isBlankOrStarterArr(
-              card.musicalCharacteristics,
-              BLANK_CARD.musicalCharacteristics,
-              BLANK_CD_CARD.musicalCharacteristics
-            ))
+          canFillChars
       );
-      const fillCoverNote = Boolean(
-        data.coverArtNote &&
-          (aiOverwrite ||
-            isBlankOrStarterText(
-              card.coverArtNote,
-              BLANK_CARD.coverArtNote,
-              BLANK_CD_CARD.coverArtNote
-            ))
-      );
+      const fillCoverNote = Boolean(data.coverArtNote && canFillCoverNote);
 
       const updatedCount = [
         fillTagline,
@@ -589,17 +596,34 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
         }));
       }
 
-      setAiNotice(
-        updatedCount > 0
-          ? {
-              type: "success",
-              text: `已通过 DeepSeek AI 填入 ${updatedCount} 项文本内容，可在下方对应输入框中继续手动修改。`,
-            }
-          : {
-              type: "error",
-              text: "目标区域均已有自定义内容；如需重新生成并替换，请勾选“覆盖已填内容”后再次点击。",
-            }
-      );
+      const sources = Array.isArray(data.matchedSources) ? data.matchedSources.filter(Boolean) : [];
+      if (updatedCount > 0) {
+        if (sources.length > 0) {
+          const trackNote =
+            fillTracks && data.tracklistVerified
+              ? `（曲目已由 ${data.tracklistSource || sources[0]} 核验）`
+              : "";
+          setAiNotice({
+            type: "success",
+            text: `已核验 ${sources.join(" / ")} 资料并填入 ${updatedCount} 项内容${trackNote}，可在下方继续修改。`,
+          });
+        } else {
+          setAiNotice({
+            type: "success",
+            text: `未在公开曲库检索到该唱片，已保守生成 ${updatedCount} 项内容（未确证的曲目与奖项已留空），建议核对或粘贴唱片链接导入曲目。`,
+          });
+        }
+      } else if (!hasAnyFillableTarget) {
+        setAiNotice({
+          type: "error",
+          text: "目标区域均已有自定义内容；如需重新生成并替换，请勾选“覆盖已填内容”后再次点击。",
+        });
+      } else {
+        setAiNotice({
+          type: "error",
+          text: "未检索到确切资料，为避免编造已跳过不确定内容；请补充更准确的艺人/专辑名，或使用顶部链接解析导入。",
+        });
+      }
     } catch (err) {
       setAiNotice({
         type: "error",
