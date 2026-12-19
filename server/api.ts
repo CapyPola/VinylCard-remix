@@ -3087,7 +3087,9 @@ export function registerDatabaseApi(app: Express): void {
     const version = String(req.body?.version || "").trim().slice(0, 40);
     const title = String(req.body?.title || "").trim().slice(0, 120);
     const summaryRaw = String(req.body?.summary || "").trim().slice(0, 400);
-    const contentMd = String(req.body?.contentMd || "").trim().slice(0, 40000);
+    const contentMd = String(req.body?.contentMd || "")
+      .replace(/\r\n?/g, "\n")
+      .slice(0, 40000);
 
     if (!version) {
       res.status(400).json({ error: "请填写版本号（例如 v2.4.1）" });
@@ -3097,7 +3099,7 @@ export function registerDatabaseApi(app: Express): void {
       res.status(400).json({ error: "请填写更新标题" });
       return;
     }
-    if (!contentMd) {
+    if (!contentMd.trim()) {
       res.status(400).json({ error: "请填写 Markdown 更新详情正文" });
       return;
     }
@@ -3144,9 +3146,11 @@ export function registerDatabaseApi(app: Express): void {
     const version = String(req.body?.version ?? existing.version ?? "").trim().slice(0, 40);
     const title = String(req.body?.title ?? existing.title ?? "").trim().slice(0, 120);
     const summaryRaw = String(req.body?.summary ?? existing.summary ?? "").trim().slice(0, 400);
-    const contentMd = String(req.body?.contentMd ?? existing.content_md ?? "").trim().slice(0, 40000);
+    const contentMd = String(req.body?.contentMd ?? existing.content_md ?? "")
+      .replace(/\r\n?/g, "\n")
+      .slice(0, 40000);
 
-    if (!version || !title || !contentMd) {
+    if (!version || !title || !contentMd.trim()) {
       res.status(400).json({ error: "版本号、更新标题与 Markdown 正文不能为空" });
       return;
     }

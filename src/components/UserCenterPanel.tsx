@@ -429,6 +429,7 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
   const [pwError, setPwError] = useState<string | null>(null);
 
   // Admin Release Update Markdown CMS state
+  const releaseTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [releasesList, setReleasesList] = useState<ReleaseUpdateEntry[]>([]);
   const [releasesLoading, setReleasesLoading] = useState(false);
   const [releaseBusy, setReleaseBusy] = useState(false);
@@ -518,8 +519,8 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
     const version = releaseVersion.trim();
     const title = releaseTitle.trim();
     const summary = releaseSummary.trim();
-    const contentMd = releaseContentMd.trim();
-    if (!version || !title || !contentMd) {
+    const contentMd = releaseContentMd.replace(/\r\n?/g, "\n");
+    if (!version || !title || !contentMd.trim()) {
       onShowNotice("error", "请填写版本号、更新标题与 Markdown 更新内容");
       return;
     }
@@ -2601,23 +2602,46 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                     <div>
                       <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
                         <label className="text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
-                          更新正文（支持 Markdown：# 标题、- 列表、**加粗**、`代码`、[链接](https://...)）
+                          更新正文（完整 Markdown：H1-H6、嵌套列表、待办、表格、引用、代码块、图片、删除线、链接，原样保留空格与空行）
                         </label>
                         {releaseEditorMode === "edit" && (
                           <div className="flex flex-wrap items-center gap-1">
                             {[
-                              { label: "小节", snippet: "\n## 新增功能\n" },
-                              { label: "列表", snippet: "\n- " },
+                              { label: "标题", snippet: "## 新增功能\n" },
+                              { label: "列表", snippet: "- " },
+                              { label: "待办", snippet: "- [ ] " },
+                              { label: "引用", snippet: "> " },
                               { label: "加粗", snippet: "**重点说明**" },
+                              { label: "斜体", snippet: "*斜体文字*" },
+                              { label: "删除线", snippet: "~~已移除~~" },
                               { label: "代码", snippet: "`示例`" },
+                              { label: "代码块", snippet: "```text\n示例内容\n```\n" },
+                              { label: "表格", snippet: "| 项目 | 说明 |\n| --- | --- |\n| 内容 | 详情 |\n" },
+                              { label: "分割线", snippet: "\n---\n" },
                               { label: "链接", snippet: "[查看详情](https://example.com)" },
+                              { label: "图片", snippet: "![图片说明](https://example.com/image.png)" },
                             ].map((btn) => (
                               <button
                                 key={btn.label}
                                 type="button"
-                                onClick={() =>
-                                  setReleaseContentMd((prev) => `${prev}${btn.snippet}`)
-                                }
+                                onClick={() => {
+                                  const ta = releaseTextareaRef.current;
+                                  if (ta && typeof ta.selectionStart === "number") {
+                                    const start = ta.selectionStart;
+                                    const end = ta.selectionEnd;
+                                    setReleaseContentMd(
+                                      (prev) =>
+                                        `${prev.slice(0, start)}${btn.snippet}${prev.slice(end)}`
+                                    );
+                                    requestAnimationFrame(() => {
+                                      ta.focus();
+                                      const pos = start + btn.snippet.length;
+                                      ta.setSelectionRange(pos, pos);
+                                    });
+                                  } else {
+                                    setReleaseContentMd((prev) => `${prev}${btn.snippet}`);
+                                  }
+                                }}
                                 className="rounded-lg bg-black/[0.05] px-2 py-0.5 text-[11px] font-medium text-[#3A3A3C] transition-colors hover:bg-black/[0.09] dark:bg-white/[0.08] dark:text-[#D1D1D6] dark:hover:bg-white/[0.14]"
                               >
                                 + {btn.label}
@@ -2629,17 +2653,53 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
 
                       {releaseEditorMode === "edit" ? (
                         <textarea
-                          rows={10}
+                          ref={releaseTextareaRef}
+                          rows={12}
                           required
+                          spellCheck={false}
+                          style={{ tabSize: 2 }}
                           value={releaseContentMd}
                           onChange={(e) => setReleaseContentMd(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key !== "Tab") return;
+                            e.preventDefault();
+                            const ta = e.currentTarget;
+                            const start = ta.selectionStart;
+                            const end = ta.selectionEnd;
+                            if (e.shiftKey) {
+                              const lineStart = releaseContentMd.lastIndexOf("\n", start - 1) + 1;
+                              const linePrefix = releaseContentMd.slice(lineStart, lineStart + 2);
+                              const removeLen = linePrefix === "  " ? 2 : linePrefix.startsWith("\t") || linePrefix.startsWith(" ") ? 1 : 0;
+                              if (removeLen > 0) {
+                                const next =
+                                  releaseContentMd.slice(0, lineStart) +
+                                  releaseContentMd.slice(lineStart + removeLen);
+                                setReleaseContentMd(next);
+                                requestAnimationFrame(() => {
+                                  ta.setSelectionRange(
+                                    Math.max(lineStart, start - removeLen),
+                                    Math.max(lineStart, end - removeLen)
+                                  );
+                                });
+                              }
+                            } else {
+                              const next =
+                                releaseContentMd.slice(0, start) +
+                                "  " +
+                                releaseContentMd.slice(end);
+                              setReleaseContentMd(next);
+                              requestAnimationFrame(() => {
+                                ta.setSelectionRange(start + 2, start + 2);
+                              });
+                            }
+                          }}
                           placeholder={
-                            "### 本次更新内容\n- **新特性**：描述具体改进细节\n- **问题修复**：修复已知排版或交互问题"
+                            "### 本次更新内容\n- **新特性**：描述具体改进细节\n  - 支持缩进子列表与 Tab 缩进\n- [x] **问题修复**：修复已知排版或交互问题"
                           }
-                          className="am-glass-input vc-db-scrollbar w-full rounded-2xl px-3.5 py-3 font-mono text-xs leading-relaxed"
+                          className="am-glass-input vc-thumb-scrollbar w-full rounded-2xl px-3.5 py-3 font-mono text-xs leading-relaxed whitespace-pre-wrap"
                         />
                       ) : (
-                        <div className="vc-db-scrollbar min-h-[220px] max-h-[380px] overflow-y-auto rounded-2xl border border-black/[0.08] bg-white/55 p-4 dark:border-white/[0.1] dark:bg-black/25">
+                        <div className="vc-thumb-scrollbar min-h-[240px] max-h-[420px] overflow-y-auto rounded-2xl border border-black/[0.08] bg-white/55 p-4 dark:border-white/[0.1] dark:bg-black/25">
                           {releaseContentMd.trim() ? (
                             <MarkdownRenderer content={releaseContentMd} />
                           ) : (

@@ -98,6 +98,7 @@ import {
 import { CustomCursor } from "./components/CustomCursor";
 import { ZoomControlDock, type ZoomCameraPreset } from "./components/ZoomControlDock";
 import { TutorialModal } from "./components/TutorialModal";
+import { ReleaseUpdateModal } from "./components/ReleaseUpdateModal";
 import { OnboardingTourOverlay } from "./components/OnboardingTourOverlay";
 import { UserAvatarSquare } from "./components/UserAvatarSquare";
 import { UserTitleBadge } from "./components/UserTitleBadge";
@@ -147,6 +148,7 @@ import {
 } from "./utils/userSession";
 
 const TUTORIAL_SEEN_KEY = "vinylcard_tutorial_seen_v1";
+const LAST_SEEN_RELEASE_KEY = "vinylcard_last_seen_release_v1";
 
 type StudioTab = "edit" | "archive" | "community" | "feedback" | "account";
 
@@ -341,6 +343,8 @@ export default function App() {
   const [isDarkMode, setIsDarkMode] = useState<boolean>(() => computeSystemDarkMode());
 
   const [releases, setReleases] = useState<ReleaseUpdateEntry[]>([]);
+  const [releasePopupOpen, setReleasePopupOpen] = useState(false);
+  const checkedInitialReleaseRef = useRef(false);
   const refreshReleases = useCallback(async () => {
     try {
       const res = await fetchReleases();
@@ -572,6 +576,25 @@ export default function App() {
   };
   const [tourOpen, setTourOpen] = useState(false);
   const [tourStep, setTourStep] = useState(0);
+
+  // Auto-open release update modal ONCE per newly published version when opening the site
+  useEffect(() => {
+    if (checkedInitialReleaseRef.current) return;
+    if (releases.length === 0) return;
+    if (tutorialOpen || tourOpen) return;
+    const latest = releases[0];
+    if (!latest || !latest.id || latest.id === "rel-default") return;
+    checkedInitialReleaseRef.current = true;
+    try {
+      const lastSeenId = window.localStorage.getItem(LAST_SEEN_RELEASE_KEY);
+      if (lastSeenId !== latest.id) {
+        window.localStorage.setItem(LAST_SEEN_RELEASE_KEY, latest.id);
+        setReleasePopupOpen(true);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [releases, tutorialOpen, tourOpen]);
   const [lpSheetItems, setLpSheetItems] = useState<SheetCardSlotConfig[]>(() =>
     migrateLayoutCacheToSheetItems(
       initialSyncCacheRef.current?.layout,
@@ -3517,6 +3540,14 @@ export default function App() {
           setTourStep(0);
           setTourOpen(true);
         }}
+      />
+
+      <ReleaseUpdateModal
+        open={releasePopupOpen}
+        onClose={() => setReleasePopupOpen(false)}
+        releases={releases}
+        initialReleaseId={releases[0]?.id ?? ""}
+        zIndexBase={110}
       />
 
       <OnboardingTourOverlay
