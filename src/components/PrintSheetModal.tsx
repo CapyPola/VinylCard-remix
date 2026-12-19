@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from "motion/react";
 import {
   Download,
   FileText,
+  FolderOpen,
   Layers,
   Loader2,
   RotateCcw,
@@ -24,19 +25,24 @@ import {
   type SheetOrientation,
 } from "../utils/sheetLayout";
 import { FluidSegmentedControl } from "./FluidSegmentedControl";
+import {
+  getFolderExportEnvironmentStatus,
+  getSavedExportRootLabel,
+  pickExportRootDirectory,
+} from "../utils/exportFolderSaver";
 
 const EXPORT_WIDTH_OPTIONS: Array<AppleGlassSelectOption<number>> = [
   {
     value: 2480,
-    label: "2480px（300 DPI 印刷级无损）",
+    label: "2480px（300DPI）",
   },
   {
     value: 3000,
-    label: "3000px（超清母版无压缩）",
+    label: "3000px（360DPI）",
   },
   {
     value: 4200,
-    label: "4200px（500 DPI 极清母版）",
+    label: "4200px（500DPI）",
   },
 ];
 
@@ -81,6 +87,47 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
 }) => {
   const [exportingPng, setExportingPng] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
+  const [exportRootLabel, setExportRootLabel] = useState("");
+  const folderEnvStatus = useMemo(() => getFolderExportEnvironmentStatus(), []);
+  const folderExportSupported = folderEnvStatus === "supported";
+
+  useEffect(() => {
+    if (!open || !folderExportSupported) return;
+    let active = true;
+    void getSavedExportRootLabel().then((label) => {
+      if (active) setExportRootLabel(label);
+    });
+    return () => {
+      active = false;
+    };
+  }, [open, folderExportSupported]);
+
+  const handlePickExportFolder = async () => {
+    if (folderEnvStatus === "iframe") {
+      onShowNotice(
+        "info",
+        "当前处于嵌入式预览窗口，浏览器禁止直接选择本地文件夹；请在新标签页打开独立页面，或在部署站点（Chrome / Edge）中使用自动归档至 VinylCard/{PNG,PDF,JSON}。"
+      );
+      return;
+    }
+    if (folderEnvStatus === "unsupported") {
+      onShowNotice(
+        "info",
+        "当前浏览器不支持自动创建本地文件夹，导出时将自动走普通下载（推荐使用桌面版 Chrome / Edge）。"
+      );
+      return;
+    }
+    const result = await pickExportRootDirectory();
+    if (result.ok) {
+      setExportRootLabel(result.pathLabel);
+      onShowNotice(
+        "success",
+        `已绑定导出目录：${result.pathLabel}（自动归档至 PNG / PDF / JSON 子文件夹）`
+      );
+    } else if (!result.cancelled && result.error) {
+      onShowNotice("error", result.error);
+    }
+  };
   const [draggingPoolCardId, setDraggingPoolCardId] = useState<string | null>(null);
   const [draggingSlotUid, setDraggingSlotUid] = useState<string | null>(null);
   const [dragOverSheet, setDragOverSheet] = useState(false);
@@ -158,7 +205,7 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
   const rawSheetWidthPx = packResult.sheetWidthMm * SHEET_PX_PER_MM;
   const rawSheetHeightPx = packResult.sheetHeightMm * SHEET_PX_PER_MM;
   const previewHorizontalPad =
-    sheetViewportWidth > 0 && sheetViewportWidth < 560 ? 24 : 48;
+    sheetViewportWidth > 0 && sheetViewportWidth < 560 ? 32 : 56;
   const sheetPreviewScale =
     sheetViewportWidth > 0
       ? Math.min(
@@ -306,6 +353,10 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
     setExportingPng(true);
     try {
       await onExportPng();
+      if (folderExportSupported) {
+        const label = await getSavedExportRootLabel();
+        setExportRootLabel(label);
+      }
     } finally {
       setExportingPng(false);
     }
@@ -316,6 +367,10 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
     setExportingPdf(true);
     try {
       await onExportPdf();
+      if (folderExportSupported) {
+        const label = await getSavedExportRootLabel();
+        setExportRootLabel(label);
+      }
     } finally {
       setExportingPdf(false);
     }
@@ -638,7 +693,7 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
               </div>
 
               {/* Live A4 Sheet Preview with Drop-to-Add, Drag-to-Reorder & Drag-Out-to-Remove */}
-              <div className="relative rounded-2xl border border-black/[0.07] bg-[#E5E5EA]/65 backdrop-blur-[12px] dark:border-white/[0.08] dark:bg-black/30">
+              <div className="relative overflow-hidden rounded-2xl border border-black/[0.07] bg-[#E5E5EA]/70 dark:border-white/[0.08] dark:bg-black/30">
                 {draggingSlotUid && isDraggingOutsidePaper && (
                   <div className="pointer-events-none absolute inset-x-0 top-3 z-30 flex justify-center">
                     <div className="am-glass-dropdown rounded-full px-3.5 py-1 text-[11px] font-semibold text-[#D70015] dark:text-[#FF453A]">
@@ -648,10 +703,10 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
                 )}
                 <div
                   ref={sheetViewportRef}
-                  className="no-scrollbar flex justify-center overflow-hidden p-3 sm:overflow-auto sm:p-6"
+                  className="no-scrollbar flex justify-center overflow-hidden rounded-2xl p-4 sm:overflow-auto sm:p-7"
                 >
                   <div
-                    className="relative shrink-0 shadow-[0_18px_46px_rgba(0,0,0,0.16)]"
+                    className="relative shrink-0 bg-white shadow-[0_8px_24px_rgba(0,0,0,0.12)] ring-1 ring-black/[0.05] dark:ring-white/[0.08]"
                     style={{
                       width: `${rawSheetWidthPx * sheetPreviewScale}px`,
                       height: `${rawSheetHeightPx * sheetPreviewScale}px`,
@@ -832,82 +887,107 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
             </div>
 
             {/* Footer Actions */}
-            <div className="flex flex-col gap-3 border-t border-black/[0.07] bg-white/45 px-4 py-3 backdrop-blur-[12px] sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-6 sm:py-4 dark:border-white/[0.08] dark:bg-white/[0.04]">
-              <div className="flex flex-col gap-2.5 text-xs text-[#6E6E73] sm:flex-row sm:flex-wrap sm:items-center sm:gap-3 dark:text-[#98989D]">
-                <div className="flex items-center gap-2">
-                  <span className="shrink-0 whitespace-nowrap font-medium">PNG 清晰度</span>
+            <div className="flex flex-col gap-2.5 border-t border-black/[0.07] bg-white/45 px-4 py-3 backdrop-blur-[12px] sm:px-6 sm:py-3.5 lg:flex-row lg:flex-nowrap lg:items-center lg:justify-between lg:gap-3 dark:border-white/[0.08] dark:bg-white/[0.04]">
+              <div className="flex flex-col gap-2.5 text-xs text-[#6E6E73] lg:flex-row lg:flex-nowrap lg:items-center lg:gap-3 dark:text-[#98989D]">
+                <div className="flex min-w-0 items-center gap-2 lg:shrink-0">
+                  <span className="shrink-0 whitespace-nowrap font-medium">图片清晰度</span>
                   <AppleGlassSelect
-                    ariaLabel="无损 PNG 分辨率"
-                    size="sm"
+                    ariaLabel="图片清晰度"
+                    size="md"
+                    shape="rounded"
+                    compactText
+                    triggerVariant="transparent"
                     menuPlacement="top"
                     value={exportWidth}
                     options={EXPORT_WIDTH_OPTIONS}
                     onChange={(nextWidth) => onExportWidthChange(nextWidth)}
-                    className="min-w-0 flex-1 sm:w-[215px] sm:flex-none"
+                    className="min-w-0 flex-1 lg:w-[164px] lg:flex-none"
                   />
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex min-w-0 items-center gap-2 lg:shrink-0">
                   <span className="shrink-0 whitespace-nowrap font-medium">图片边框</span>
-                  <div className="no-scrollbar min-w-0 flex-1 overflow-x-auto pb-0.5 sm:flex-none">
-                    <div className="inline-flex min-w-max items-center">
-                      <FluidSegmentedControl<"a4" | "borderless">
-                        ariaLabel="图片边框"
-                        shape="rounded"
-                        layout="auto"
-                        size="sm"
-                        value={pngWithA4Border ? "a4" : "borderless"}
-                        onChange={(mode) => onPngWithA4BorderChange(mode === "a4")}
-                        options={[
-                          {
-                            value: "a4",
-                            label: "带 A4 纸边框",
-                            title: "以当前 A4 排版合成导出为一张图片",
-                          },
-                          {
-                            value: "borderless",
-                            label: "无白边独立图",
-                            title: "去掉 A4 白边，按卡片实际尺寸逐张独立导出",
-                          },
-                        ]}
-                      />
-                    </div>
+                  <div className="min-w-0 flex-1 lg:w-[216px] lg:flex-none">
+                    <FluidSegmentedControl<"a4" | "borderless">
+                      ariaLabel="图片边框"
+                      shape="rounded"
+                      layout="equal"
+                      size="md"
+                      value={pngWithA4Border ? "a4" : "borderless"}
+                      onChange={(mode) => onPngWithA4BorderChange(mode === "a4")}
+                      options={[
+                        {
+                          value: "a4",
+                          label: "带 A4 纸边框",
+                          title: "以当前 A4 排版合成导出为一张图片",
+                        },
+                        {
+                          value: "borderless",
+                          label: "无白边独立图",
+                          title: "去掉 A4 白边，按卡片实际尺寸逐张独立导出",
+                        },
+                      ]}
+                    />
                   </div>
                 </div>
               </div>
 
-              <div className="grid w-full grid-cols-2 items-center gap-2 sm:flex sm:w-auto sm:gap-2.5">
-                <button
-                  type="button"
-                  disabled={
-                    exportingPng || exportingPdf || packResult.placements.length === 0
-                  }
-                  onClick={handlePngClick}
-                  className="am-glass-btn inline-flex h-9 items-center justify-center gap-1.5 rounded-full px-4 text-xs font-medium disabled:opacity-50 whitespace-nowrap"
-                >
-                  {exportingPng ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Download className="h-3.5 w-3.5 text-[#6E6E73] dark:text-[#98989D]" />
-                  )}
-                  <span>导出为PNG</span>
-                </button>
+              <div className="flex flex-col gap-2.5 lg:flex-row lg:flex-nowrap lg:items-center lg:gap-2">
+                {folderEnvStatus !== "unsupported" && (
+                  <button
+                    type="button"
+                    onClick={() => void handlePickExportFolder()}
+                    title={
+                      folderEnvStatus === "supported"
+                        ? exportRootLabel
+                          ? `当前导出目录：${exportRootLabel}（点击更改）`
+                          : "选择导出磁盘目录，自动创建并归档至 VinylCard/PNG、PDF、JSON"
+                        : "当前为嵌套预览窗口，打开独立网页（Chrome / Edge）后可绑定本地目录"
+                    }
+                    className="am-glass-btn inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-xl px-3.5 text-xs font-medium whitespace-nowrap lg:w-auto lg:max-w-[140px]"
+                  >
+                    <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[#6E6E73] dark:text-[#98989D]" />
+                    <span className="truncate">
+                      {folderEnvStatus === "supported"
+                        ? exportRootLabel || "导出目录"
+                        : "导出目录"}
+                    </span>
+                  </button>
+                )}
 
-                <button
-                  type="button"
-                  disabled={
-                    exportingPng || exportingPdf || packResult.placements.length === 0
-                  }
-                  onClick={handlePdfClick}
-                  className="am-glass-btn-primary inline-flex h-9 items-center justify-center gap-1.5 rounded-full px-4 text-xs font-semibold disabled:opacity-50 whitespace-nowrap"
-                >
-                  {exportingPdf ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <FileText className="h-3.5 w-3.5" />
-                  )}
-                  <span>导出为PDF</span>
-                </button>
+                <div className="grid w-full grid-cols-2 items-center gap-2 lg:flex lg:w-auto lg:flex-nowrap lg:gap-2">
+                  <button
+                    type="button"
+                    disabled={
+                      exportingPng || exportingPdf || packResult.placements.length === 0
+                    }
+                    onClick={handlePngClick}
+                    className="am-glass-btn inline-flex h-9 items-center justify-center gap-1.5 rounded-xl px-3.5 text-xs font-medium disabled:opacity-50 whitespace-nowrap"
+                  >
+                    {exportingPng ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Download className="h-3.5 w-3.5 text-[#6E6E73] dark:text-[#98989D]" />
+                    )}
+                    <span>导出为PNG</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={
+                      exportingPng || exportingPdf || packResult.placements.length === 0
+                    }
+                    onClick={handlePdfClick}
+                    className="am-glass-btn-primary inline-flex h-9 items-center justify-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold disabled:opacity-50 whitespace-nowrap"
+                  >
+                    {exportingPdf ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <FileText className="h-3.5 w-3.5" />
+                    )}
+                    <span>导出为PDF</span>
+                  </button>
+                </div>
               </div>
             </div>
           </motion.div>

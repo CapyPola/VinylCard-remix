@@ -78,6 +78,7 @@ import {
   triggerBlobDownload,
 } from "./utils/cardExporter";
 import { exportCardToEditablePdf } from "./utils/pdfExporter";
+import { prepareExportFolder } from "./utils/exportFolderSaver";
 import {
   loadLocalStudioCache,
   readSyncLocalStorageCache,
@@ -1394,13 +1395,30 @@ export default function App() {
 
   const handleExportSingleCardArchive = async (target: VinylCardData) => {
     try {
+      const exportTarget = await prepareExportFolder("JSON");
+      if (exportTarget.mode === "cancelled") {
+        showNotice("info", "已取消选择导出目录");
+        return;
+      }
       const blob = await buildSingleCardArchiveBlob(target);
       const fileName = formatCardArchiveFileName(target);
-      triggerBlobDownload(blob, fileName);
-      showNotice(
-        "success",
-        `已导出《${target.title || "未命名卡片"}》档案文件（含完整文字与封面），可随时重新导入编辑`
-      );
+      if (exportTarget.mode === "folder") {
+        await exportTarget.writeFile(blob, fileName);
+        showNotice(
+          "success",
+          `已导出《${target.title || "未命名卡片"}》档案至 ${exportTarget.pathLabel}/${fileName}`
+        );
+      } else {
+        triggerBlobDownload(blob, fileName);
+        const envHint =
+          exportTarget.reason === "iframe"
+            ? "（当前为嵌套预览窗口，浏览器禁止直接建文件夹，请在独立窗口或部署站点打开）"
+            : "";
+        showNotice(
+          "success",
+          `已导出《${target.title || "未命名卡片"}》档案文件（含完整文字与封面）${envHint}`
+        );
+      }
     } catch (err) {
       showNotice(
         "error",
@@ -1411,13 +1429,31 @@ export default function App() {
 
   const handleExportAllCardsArchive = async () => {
     try {
+      const exportTarget = await prepareExportFolder("JSON");
+      if (exportTarget.mode === "cancelled") {
+        showNotice("info", "已取消选择导出目录");
+        return;
+      }
       const blob = await buildLibraryArchiveBlob(savedCards);
       const dateStr = new Date().toISOString().slice(0, 10);
-      triggerBlobDownload(blob, `VinylCard-档案库-${dateStr}.vinylcard.json`);
-      showNotice(
-        "success",
-        `已导出本机档案库全部 ${savedCards.length} 张卡片（含完整文字与封面）`
-      );
+      const fileName = `VinylCard-档案库-${dateStr}.vinylcard.json`;
+      if (exportTarget.mode === "folder") {
+        await exportTarget.writeFile(blob, fileName);
+        showNotice(
+          "success",
+          `已导出本机档案库全部 ${savedCards.length} 张卡片至 ${exportTarget.pathLabel}/${fileName}`
+        );
+      } else {
+        triggerBlobDownload(blob, fileName);
+        const envHint =
+          exportTarget.reason === "iframe"
+            ? "（当前为嵌套预览窗口，浏览器禁止直接建文件夹，请在独立窗口或部署站点打开）"
+            : "";
+        showNotice(
+          "success",
+          `已导出本机档案库全部 ${savedCards.length} 张卡片（含完整文字与封面）${envHint}`
+        );
+      }
     } catch (err) {
       showNotice(
         "error",
@@ -1520,17 +1556,35 @@ export default function App() {
     if (activeSheetCards.length === 0) return;
     clearNotice();
     try {
+      const exportTarget = await prepareExportFolder("PNG");
+      if (exportTarget.mode === "cancelled") {
+        showNotice("info", "已取消选择导出目录");
+        return;
+      }
+
       if (pngWithA4Border) {
         const blob = await exportA4SheetToLosslessPng(activeSheetCards, {
           targetWidthPx: exportWidth,
           orientation: sheetOrientation,
         });
-        const exportName = formatSheetExportBaseName(activeSheetCards);
-        triggerBlobDownload(blob, `${exportName}.png`);
-        showNotice(
-          "success",
-          `已导出 A4 无损高清 PNG（与预览完全一致，短边 ${exportWidth}px）`
-        );
+        const fileName = `${formatSheetExportBaseName(activeSheetCards)}.png`;
+        if (exportTarget.mode === "folder") {
+          await exportTarget.writeFile(blob, fileName);
+          showNotice(
+            "success",
+            `已导出 A4 无损高清 PNG 至 ${exportTarget.pathLabel}/${fileName}`
+          );
+        } else {
+          triggerBlobDownload(blob, fileName);
+          const envHint =
+            exportTarget.reason === "iframe"
+              ? " · 当前嵌套预览窗口禁止建文件夹，请在独立窗口或部署站点打开"
+              : "";
+          showNotice(
+            "success",
+            `已导出 A4 无损高清 PNG（与预览完全一致，短边 ${exportWidth}px${envHint}）`
+          );
+        }
         return;
       }
 
@@ -1552,18 +1606,36 @@ export default function App() {
           activeSheetCards.length > 1
             ? `${String(i + 1).padStart(2, "0")}-`
             : "";
-        triggerBlobDownload(blobs[i], `${prefix}${baseName}-${mediaTag}.png`);
-        if (i < activeSheetCards.length - 1) {
-          await new Promise((r) => setTimeout(r, 180));
+        const fileName = `${prefix}${baseName}-${mediaTag}.png`;
+        if (exportTarget.mode === "folder") {
+          await exportTarget.writeFile(blobs[i], fileName);
+        } else {
+          triggerBlobDownload(blobs[i], fileName);
+          if (i < activeSheetCards.length - 1) {
+            await new Promise((r) => setTimeout(r, 180));
+          }
         }
       }
 
-      showNotice(
-        "success",
-        activeSheetCards.length > 1
-          ? `已按卡片实际尺寸独立导出 ${activeSheetCards.length} 张无白边 PNG`
-          : "已按卡片实际尺寸导出无白边高清 PNG"
-      );
+      if (exportTarget.mode === "folder") {
+        showNotice(
+          "success",
+          activeSheetCards.length > 1
+            ? `已将 ${activeSheetCards.length} 张无白边 PNG 导出至 ${exportTarget.pathLabel}`
+            : `已导出无白边高清 PNG 至 ${exportTarget.pathLabel}`
+        );
+      } else {
+        const envHint =
+          exportTarget.reason === "iframe"
+            ? "（当前嵌套预览窗口禁止建文件夹，请在独立窗口或部署站点打开）"
+            : "";
+        showNotice(
+          "success",
+          activeSheetCards.length > 1
+            ? `已按卡片实际尺寸独立导出 ${activeSheetCards.length} 张无白边 PNG${envHint}`
+            : `已按卡片实际尺寸导出无白边高清 PNG${envHint}`
+        );
+      }
     } catch (err) {
       showNotice(
         "error",
@@ -1576,15 +1648,32 @@ export default function App() {
     if (activeSheetCards.length === 0) return;
     clearNotice();
     try {
+      const exportTarget = await prepareExportFolder("PDF");
+      if (exportTarget.mode === "cancelled") {
+        showNotice("info", "已取消选择导出目录");
+        return;
+      }
       const blob = await exportCardToEditablePdf(activeSheetCards, {
         orientation: sheetOrientation,
       });
-      const exportName = formatSheetExportBaseName(activeSheetCards);
-      triggerBlobDownload(blob, `${exportName}.pdf`);
-      showNotice(
-        "success",
-        "已生成 A4 无损超清 PDF（与预览完全一致）"
-      );
+      const fileName = `${formatSheetExportBaseName(activeSheetCards)}.pdf`;
+      if (exportTarget.mode === "folder") {
+        await exportTarget.writeFile(blob, fileName);
+        showNotice(
+          "success",
+          `已导出 A4 无损超清 PDF 至 ${exportTarget.pathLabel}/${fileName}`
+        );
+      } else {
+        triggerBlobDownload(blob, fileName);
+        const envHint =
+          exportTarget.reason === "iframe"
+            ? "（当前嵌套预览窗口禁止建文件夹，请在独立窗口或部署站点打开）"
+            : "";
+        showNotice(
+          "success",
+          `已生成 A4 无损超清 PDF（与预览完全一致）${envHint}`
+        );
+      }
     } catch (err) {
       showNotice(
         "error",

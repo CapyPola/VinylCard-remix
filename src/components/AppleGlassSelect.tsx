@@ -268,6 +268,8 @@ interface AppleGlassSelectProps<T extends string | number> {
   onChange: (value: T) => void;
   ariaLabel?: string;
   size?: "xs" | "sm" | "md";
+  shape?: "rounded" | "pill";
+  compactText?: boolean;
   menuPlacement?: "bottom" | "top";
   triggerVariant?: "input" | "transparent";
   className?: string;
@@ -279,6 +281,8 @@ export function AppleGlassSelect<T extends string | number>({
   onChange,
   ariaLabel,
   size = "md",
+  shape = "rounded",
+  compactText = false,
   menuPlacement = "bottom",
   triggerVariant = "input",
   className = "",
@@ -309,10 +313,10 @@ export function AppleGlassSelect<T extends string | number>({
               : "am-glass-input data-[state=open]:!border-black/[0.18] data-[state=open]:!bg-black/[0.085] dark:data-[state=open]:!border-white/[0.24] dark:data-[state=open]:!bg-white/[0.13]"
           } ${
             size === "xs"
-              ? "h-7 rounded-lg px-2.5 text-[11px] font-medium"
+              ? `h-7 px-2.5 text-[11px] font-medium ${shape === "pill" ? "rounded-full" : "rounded-lg"}`
               : size === "sm"
-                ? "h-8 rounded-xl px-3 text-xs font-medium"
-                : "h-9 rounded-xl px-3.5 text-sm font-medium"
+                ? `h-8 px-3 text-xs font-medium ${shape === "pill" ? "rounded-full" : "rounded-xl"}`
+                : `h-9 px-3.5 font-medium ${shape === "pill" ? "rounded-full" : "rounded-xl"} ${compactText || shape === "pill" ? "text-xs" : "text-sm"}`
           }`}
         >
           <div className="min-w-0 flex-1 truncate">
