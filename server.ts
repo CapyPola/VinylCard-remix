@@ -1799,6 +1799,11 @@ async function startServer() {
     const reissueYear = cleanStr(body.reissueYear, 40);
     const reissueRegion = cleanStr(body.reissueRegion, 60);
     const catalogNumber = cleanStr(body.catalogNumber, 100);
+    const stripCreditPlaceholder = (v: string) =>
+      v === "摄影师" || v === "设计师" ? "" : v;
+    const inputCoverIllustration = stripCreditPlaceholder(cleanStr(body.coverIllustration, 140));
+    const inputCoverPhotography = stripCreditPlaceholder(cleanStr(body.coverPhotography, 140));
+    const inputCoverDesign = stripCreditPlaceholder(cleanStr(body.coverDesign, 140));
     const cardFormat: "LP 黑胶唱片" | "CD" = body.cardFormat === "cd" ? "CD" : "LP 黑胶唱片";
     const cdTrackDisplayMode: "sequential" | "by-disc" =
       body.cdTrackDisplayMode === "by-disc" ? "by-disc" : "sequential";
@@ -1885,10 +1890,23 @@ async function startServer() {
         ? `再版信息：${[reissueLabel, reissueYear, reissueRegion].filter(Boolean).join(" / ")}`
         : "",
       catalogNumber ? `唱片编号：${catalogNumber}` : "",
+      inputCoverIllustration ? `用户已填封面绘画：${inputCoverIllustration}` : "",
+      inputCoverPhotography ? `用户已填封面摄影：${inputCoverPhotography}` : "",
+      inputCoverDesign ? `用户已填封面平面设计：${inputCoverDesign}` : "",
       cardFormat === "CD" && cdTrackDisplayMode === "by-disc"
         ? "CD 曲目排版：按 Disc 分碟"
         : "",
     ].filter(Boolean);
+
+    const hasKnownCoverCredits = Boolean(
+      inputCoverIllustration ||
+        inputCoverPhotography ||
+        inputCoverDesign ||
+        grounded.verifiedCoverIllustration ||
+        grounded.verifiedCoverPhotography ||
+        grounded.verifiedCoverDesign ||
+        grounded.verifiedCoverCredit
+    );
 
     const dbLines = [
       grounded.matchedSources.length > 0
@@ -1947,11 +1965,16 @@ async function startServer() {
       "   - 第 1 段写【历史定位与创作班底】：这是艺人的第几张专辑（写准确，不确定序数可写“早期/巅峰期代表作”）、发行时机、真实制作人/作曲/编曲家名单（优先引用核验班底或百科史料中的真实人名）、主打单曲或时代背景。",
       "   - 第 2 段写【实际编曲与听感细节】：落到真实的乐器编排（如弦乐组、合成器铺底、铜管或吉他质感）、节奏律动、人声咬字/唱腔特点与整张唱片的统一氛围，言之有物、不堆砌形容词。",
       "6. coverIllustration / coverPhotography / coverDesign（字符串）：",
-      "   - 仅当核验署名、百科史料或你确切知道该唱片真实的封面绘画师/摄影师/平面设计师姓名时才填写（人名/团队名即可，不带职务前缀）；不知道就直接填 \"\"，绝不套用例子里的陌生人名。",
+      "   - 仅当用户已填、核验署名、百科史料或你确切知道该唱片真实的封面绘画师/摄影师/平面设计师姓名时才填写（人名/团队名即可，不带职务前缀）；不知道就直接填 \"\"，绝不套用例子里的陌生人名。",
+      "   - 【日本人名格式规则】若查到的创作者是日本人，优先显示日文名，并在后面用中文全角括号备注其英文/罗马音名，例如：小泽忠恭（Tadayasu Ozawa）；多人之间用“ / ”隔开。即使核验资料或用户输入里只给了罗马音/英文名（如 Tadayasu Ozawa），只要你确知其准确的日文汉字/假名姓名，也请输出为“日文（English Name）”格式；若不确定日文写法，保留原英文/罗马音名即可，切勿编造日文名。",
       "7. coverArtNote（必写，55-120字）：",
-      coverDataUrl
-        ? "   - 已附上实际封面图：直接精准描写你看到的构图、色彩层次、人物神态/服饰、字体设计及排版方式，落笔干净，结尾不要加空洞拔高的套话。"
-        : "   - 描述该唱片的经典封面视觉设计或时代包装风格；若确实不熟悉具体画面，可简述同厂牌/年代的常规封套美学或填 \"\"。",
+      hasKnownCoverCredits
+        ? coverDataUrl
+          ? "   - 【优先级】上方已提供（或已核验）封面绘画/封面摄影/平面设计署名：请优先解析并撰写与这些创作者及本张专辑相关的封面美学内容（如创作者的代表性视觉风格、与该艺人的合作脉络、本专辑拍摄或设计的艺术理念与时代气质）；若确实查询不到这些创作者与本专辑的相关信息，再退回按照附带的封面图进行识图解析（精准描写构图、色彩层次、人物神态/服饰、字体设计及排版方式）。落笔干净，不要加空洞拔高的套话。"
+          : "   - 【优先级】上方已提供（或已核验）封面绘画/封面摄影/平面设计署名：请优先解析并撰写与这些创作者及本张专辑相关的封面美学内容（如创作者的代表性视觉风格、与该艺人的合作脉络、本专辑拍摄或设计的艺术理念与时代气质）；若确实查询不到相关资料，再简述该唱片的经典封面视觉设计或时代包装风格，实在无依据则填 \"\"。"
+        : coverDataUrl
+          ? "   - 若能确切查到本专辑的封面绘画/摄影/设计创作者，优先解析该创作者与本专辑相关的封面美学内容；若查不到相关信息，再直接按附带的封面图精准描写构图、色彩层次、人物神态/服饰、字体设计及排版方式，落笔干净，结尾不要加空洞拔高的套话。"
+          : "   - 若能确切查到本专辑的封面绘画/摄影/设计创作者，优先解析该创作者与本专辑相关的封面美学内容；若查不到相关信息，再简述该唱片的经典封面视觉设计或同厂牌/年代的常规封套美学，实在无依据则填 \"\"。",
       "",
       "返回 JSON 字段结构严格如下：",
       '{"tagline":"","editionInfo":"","awardsAndReviews":[],"tracklist":[],"musicalCharacteristics":["段落1","段落2"],"coverIllustration":"","coverPhotography":"","coverDesign":"","coverArtNote":""}',
@@ -2366,12 +2389,38 @@ async function startServer() {
         finalTracklist = cleanedAiTracks;
       }
 
-      const finalCoverIllustration =
-        grounded.verifiedCoverIllustration || toCleanString(parsed.coverIllustration, 140);
-      const finalCoverPhotography =
-        grounded.verifiedCoverPhotography || toCleanString(parsed.coverPhotography, 140);
-      const finalCoverDesign =
-        grounded.verifiedCoverDesign || toCleanString(parsed.coverDesign, 140);
+      const hasCjk = (s: string) => /[\u3040-\u30ff\u3400-\u9fff]/.test(s);
+      const hasCjkWithEnglishNote = (s: string) =>
+        hasCjk(s) && /[（(][A-Za-z][^）)]*[）)]/.test(s);
+      const normalizeNameParens = (s: string) =>
+        s.replace(/([^\s(（])\s*\(([A-Za-z][^)]*)\)/g, "$1（$2）");
+      const pickPreferredCoverCredit = (aiRaw: string, verifiedRaw: string): string => {
+        const aiVal = normalizeNameParens(aiRaw.trim());
+        const verifiedVal = normalizeNameParens(verifiedRaw.trim());
+        if (!aiVal) return verifiedVal;
+        if (!verifiedVal) return aiVal;
+        // Preserve AI-formatted Japanese + (English) name when database only provides plain Latin or plain Japanese text
+        if (hasCjkWithEnglishNote(aiVal) && !hasCjkWithEnglishNote(verifiedVal)) {
+          return aiVal;
+        }
+        if (hasCjk(aiVal) && !hasCjk(verifiedVal)) {
+          return aiVal;
+        }
+        return verifiedVal;
+      };
+
+      const finalCoverIllustration = pickPreferredCoverCredit(
+        toCleanString(parsed.coverIllustration, 140),
+        grounded.verifiedCoverIllustration
+      );
+      const finalCoverPhotography = pickPreferredCoverCredit(
+        toCleanString(parsed.coverPhotography, 140),
+        grounded.verifiedCoverPhotography
+      );
+      const finalCoverDesign = pickPreferredCoverCredit(
+        toCleanString(parsed.coverDesign, 140),
+        grounded.verifiedCoverDesign
+      );
 
       res.json({
         model,

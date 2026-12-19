@@ -1580,7 +1580,7 @@ export const BLANK_CARD: VinylCardData = {
   customTextModules: [],
   moreAlbumsRadius: DEFAULT_MORE_ALBUMS_RADIUS_PCT,
   coverShadow: 0,
-  showCropMarks: false,
+  showCropMarks: true,
   updatedAt: Date.now(),
 };
 
@@ -1641,7 +1641,7 @@ export const BLANK_CD_CARD: VinylCardData = {
   customTextModules: [],
   moreAlbumsRadius: DEFAULT_MORE_ALBUMS_RADIUS_PCT,
   coverShadow: 0,
-  showCropMarks: false,
+  showCropMarks: true,
   updatedAt: Date.now(),
 };
 

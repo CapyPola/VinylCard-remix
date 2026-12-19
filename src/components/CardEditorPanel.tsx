@@ -541,6 +541,21 @@ export const CardEditorPanel: React.FC<CardEditorPanelProps> = ({
           ),
           cardFormat: studioFormat,
           cdTrackDisplayMode: resolveCdTrackDisplayMode(card),
+          coverIllustration: stripStarter(
+            illustrationVal,
+            BLANK_CARD.coverArtIllustration ?? "",
+            ""
+          ),
+          coverPhotography: stripStarter(
+            photographyVal,
+            BLANK_CARD.coverArtPhotography ?? "摄影师",
+            ""
+          ),
+          coverDesign: stripStarter(
+            designVal,
+            BLANK_CARD.coverArtDesign ?? "设计师",
+            ""
+          ),
           useVision: aiUseVision,
           coverUrl: aiUseVision ? coverUrlForAi : "",
         }),
